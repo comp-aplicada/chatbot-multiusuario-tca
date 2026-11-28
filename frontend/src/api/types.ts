@@ -1,83 +1,111 @@
-export const PERSONA_IDS = ['geral', 'juridico'] as const
+import { z } from 'zod'
 
-export type PersonaId = (typeof PERSONA_IDS)[number]
+export const userSchema = z.object({
+  id: z.string(),
+  full_name: z.string(),
+  username: z.string(),
+  email: z.string(),
+  bio: z.string().nullable(),
+  avatar_url: z.string().nullable(),
+  created_at: z.string(),
+})
 
-export type Role = 'user' | 'assistant'
+export const userEnvelopeSchema = z.object({ user: userSchema })
 
-export interface ChatMessage {
-  role: Role
-  content: string
-  created_at: string
+export const documentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size_bytes: z.number(),
+  page_count: z.number(),
+  has_text: z.boolean(),
+  created_at: z.string(),
+  summary_count: z.number(),
+})
+
+export const summaryKindSchema = z.enum(['single', 'multi'])
+export const summaryStatusSchema = z.enum(['pending', 'processing', 'done', 'failed'])
+export const summaryStrategySchema = z.enum(['direct', 'map_reduce', 'consolidated'])
+
+export const summarySchema = z.object({
+  id: z.string(),
+  kind: summaryKindSchema,
+  status: summaryStatusSchema,
+  documents: z.array(z.object({ id: z.string().nullable(), name: z.string() })),
+  content: z.string().nullable().optional(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  strategy: summaryStrategySchema.nullable(),
+  model: z.string(),
+  llm_calls: z.number(),
+  prompt_tokens: z.number(),
+  completion_tokens: z.number(),
+  created_at: z.string(),
+  finished_at: z.string().nullable(),
+  duration_ms: z.number().nullable(),
+})
+
+export const documentEnvelopeSchema = z.object({ document: documentSchema })
+export const documentDetailSchema = z.object({ document: documentSchema, summaries: z.array(summarySchema) })
+export const documentPageSchema = z.object({ items: z.array(documentSchema), total: z.number() })
+export const summaryEnvelopeSchema = z.object({ summary: summarySchema })
+export const summaryPageSchema = z.object({ items: z.array(summarySchema), total: z.number() })
+
+export const dashboardSchema = z.object({
+  user: z.object({ full_name: z.string(), username: z.string(), avatar_url: z.string().nullable() }),
+  stats: z.object({
+    documents: z.number(),
+    summaries_done: z.number(),
+    storage_used_bytes: z.number(),
+    storage_quota_bytes: z.number(),
+  }),
+  recent_documents: z.array(documentSchema),
+  recent_summaries: z.array(summarySchema),
+})
+
+export const apiErrorBodySchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    fields: z.record(z.string(), z.string()).optional(),
+  }),
+})
+
+export type User = z.infer<typeof userSchema>
+export type DocumentItem = z.infer<typeof documentSchema>
+export type Summary = z.infer<typeof summarySchema>
+export type SummaryStatus = z.infer<typeof summaryStatusSchema>
+export type SummaryStrategy = z.infer<typeof summaryStrategySchema>
+export type DocumentDetail = z.infer<typeof documentDetailSchema>
+export type DocumentPage = z.infer<typeof documentPageSchema>
+export type SummaryPage = z.infer<typeof summaryPageSchema>
+export type Dashboard = z.infer<typeof dashboardSchema>
+
+export interface LoginInput {
+  login: string
+  password: string
 }
 
-export interface SessionCreated {
-  session_id: string
-  persona: PersonaId
-  created_at: string
+export interface RegisterInput {
+  full_name: string
+  username: string
+  email: string
+  password: string
+  bio?: string
+  avatar?: File | null
 }
 
-export interface SessionDetail extends SessionCreated {
-  last_activity: string
-  messages: ChatMessage[]
+export interface ProfileUpdateInput {
+  full_name?: string
+  email?: string
+  bio?: string | null
+  current_password?: string
 }
 
-export interface SendMessageResponse {
-  session_id: string
-  reply: ChatMessage
+export interface PasswordChangeInput {
+  current_password: string
+  new_password: string
 }
 
-export interface ApiErrorBody {
-  error: {
-    code: string
-    message: string
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function isPersonaId(value: unknown): value is PersonaId {
-  return PERSONA_IDS.some((id) => id === value)
-}
-
-export function isChatMessage(value: unknown): value is ChatMessage {
-  return (
-    isRecord(value) &&
-    (value.role === 'user' || value.role === 'assistant') &&
-    typeof value.content === 'string' &&
-    typeof value.created_at === 'string'
-  )
-}
-
-export function isSessionCreated(value: unknown): value is SessionCreated {
-  return (
-    isRecord(value) &&
-    typeof value.session_id === 'string' &&
-    isPersonaId(value.persona) &&
-    typeof value.created_at === 'string'
-  )
-}
-
-export function isSessionDetail(value: unknown): value is SessionDetail {
-  return (
-    isSessionCreated(value) &&
-    isRecord(value) &&
-    typeof value.last_activity === 'string' &&
-    Array.isArray(value.messages) &&
-    value.messages.every(isChatMessage)
-  )
-}
-
-export function isSendMessageResponse(value: unknown): value is SendMessageResponse {
-  return isRecord(value) && typeof value.session_id === 'string' && isChatMessage(value.reply)
-}
-
-export function isApiErrorBody(value: unknown): value is ApiErrorBody {
-  return (
-    isRecord(value) &&
-    isRecord(value.error) &&
-    typeof value.error.code === 'string' &&
-    typeof value.error.message === 'string'
-  )
+export interface ListParams {
+  limit?: number
+  offset?: number
 }
