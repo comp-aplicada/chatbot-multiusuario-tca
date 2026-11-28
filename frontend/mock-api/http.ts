@@ -1,3 +1,5 @@
+import { type MultipartForm, parseMultipart } from './multipart.ts'
+
 export const ERROR_MESSAGES = {
   unauthenticated: 'Faça login para continuar.',
   invalid_credentials: 'Usuário ou senha inválidos.',
@@ -113,14 +115,11 @@ export async function readJsonBody(request: Request): Promise<Record<string, unk
   throw invalidRequest('o corpo precisa ser um objeto JSON.')
 }
 
-export async function readFormBody(request: Request): Promise<FormData> {
-  try {
-    return await request.formData()
-  } catch {
+export async function readFormBody(request: Request): Promise<MultipartForm> {
+  const bytes = new Uint8Array(await request.arrayBuffer())
+  const form = parseMultipart(bytes, request.headers.get('Content-Type') ?? '')
+  if (!form) {
     throw invalidRequest('envie os dados como multipart/form-data.')
   }
-}
-
-export function isUploadedFile(value: ReturnType<FormData['get']>): value is File {
-  return value !== null && typeof value !== 'string' && value.size > 0
+  return form
 }
