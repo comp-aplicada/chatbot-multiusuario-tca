@@ -4,6 +4,7 @@ import { createBrowserRouter } from 'react-router'
 import { routes } from '@/app/routes.tsx'
 import { AppRoot } from '@/app/AppRoot.tsx'
 import { createAppQueryClient, registerSessionExpiry } from '@/app/queryClient.ts'
+import { applyTheme } from '@/theme/theme.ts'
 import './index.css'
 
 const rootElement = document.getElementById('root')
@@ -12,6 +13,7 @@ if (!rootElement) {
   throw new Error('Root element #root not found in index.html')
 }
 
+applyTheme()
 const queryClient = createAppQueryClient()
 const router = createBrowserRouter(routes)
 registerSessionExpiry(router, queryClient)

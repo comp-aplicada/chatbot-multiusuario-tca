@@ -2,15 +2,17 @@
 
 
 import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { useTheme } from "@/theme/theme.ts"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { CheckmarkCircle02Icon, InformationCircleIcon, Alert02Icon, MultiplicationSignCircleIcon, Loading03Icon } from "@hugeicons/core-free-icons"
 
 const Toaster = ({ ...props }: ToasterProps) => {
+  const { resolved } = useTheme()
 
 
   return (
     <Sonner
-      theme="light"
+      theme={resolved}
       className="toaster group"
       icons={{
         success: (

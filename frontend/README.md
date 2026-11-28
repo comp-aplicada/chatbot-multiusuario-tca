@@ -49,7 +49,9 @@ Os dois abrem em `http://localhost:5040`.
 
 Rotas protegidas mandam para `/login?next=<rota>`. Um 401 no meio do uso volta para o login com o aviso de sessão expirada.
 
-Prints de todas as telas, capturados com a API simulada, ficam em [`docs/frontend-screens/`](../docs/frontend-screens/).
+O botão de tema no cabeçalho (e no canto da tela de login) alterna entre claro, escuro e o tema do sistema. O tema escuro usa os mesmos tons do modo escuro do weektasks. A fonte é a Haffer.
+
+Prints de todas as telas, nos dois temas, capturados com a API simulada, ficam em [`docs/frontend-screens/`](../docs/frontend-screens/).
 
 | Documentos | Resumo pronto |
 |---|---|

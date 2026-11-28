@@ -6,9 +6,9 @@ import { cn } from '@/lib/utils.ts'
 
 const STATUS_CLASSES: Record<SummaryStatus, string> = {
   pending: 'border-transparent bg-muted text-muted-foreground',
-  processing: 'border-transparent bg-sky-100 text-sky-800',
-  done: 'border-transparent bg-emerald-100 text-emerald-800',
-  failed: 'border-transparent bg-red-100 text-red-800',
+  processing: 'border-transparent bg-info-soft text-info-text',
+  done: 'border-transparent bg-success-soft text-success-text',
+  failed: 'border-transparent bg-danger-soft text-danger-text',
 }
 
 export function SummaryStatusBadge({ status }: { status: SummaryStatus }) {
