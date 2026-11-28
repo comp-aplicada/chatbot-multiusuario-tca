@@ -22,7 +22,7 @@ export async function renderApp(path: string, options: RenderAppOptions = {}) {
   queryClient.setDefaultOptions({ queries: { retry: false, refetchOnWindowFocus: false }, mutations: { retry: false } })
   const router = createMemoryRouter(routes, { initialEntries: [path] })
   registerSessionExpiry(router, queryClient)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ applyAccept: false })
   const view = render(<AppRoot router={router} queryClient={queryClient} />)
   return { ...view, router, queryClient, mock, user }
 }

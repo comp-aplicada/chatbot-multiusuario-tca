@@ -11,7 +11,7 @@ describe('session and protected routes', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
     expect(router.state.location.search).toBe(`?next=${encodeURIComponent('/documents?q=relatorio')}`)
-    expect(await screen.findByText('Entrar')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Entrar' })).toBeInTheDocument()
   })
 
   it('only accepts internal next paths', () => {
