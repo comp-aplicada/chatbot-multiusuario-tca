@@ -11,10 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -b",
-    "dev:mock": "VITE_MOCK_API=true vite"
+    "dev:mock": "VITE_MOCK_API=true vite --mode mock"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
     "@hookform/resolvers": "^7.0.9",
     "@hugeicons/core-free-icons": "^4.4.0",
     "@hugeicons/react": "^1.1.10",

@@ -1,6 +1,6 @@
 import { Alert02Icon, CheckmarkCircle02Icon, CloudUploadIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { useId, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
@@ -21,7 +21,7 @@ function UploadRow({ item }: { item: UploadItem }) {
   return (
     <li className="flex flex-col gap-2 rounded-lg border bg-background p-3">
       <div className="flex items-center gap-2 text-sm">
-        {item.status === 'done' && <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-4 text-emerald-600" />}
+        {item.status === 'done' && <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-4 text-success-text" />}
         {item.status === 'error' && <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} className="size-4 text-destructive" />}
         {(item.status === 'uploading' || item.status === 'queued') && <Spinner className="text-muted-foreground" />}
         {item.document ? (
@@ -43,14 +43,14 @@ function UploadRow({ item }: { item: UploadItem }) {
         </p>
       )}
       {item.document && !item.document.has_text && (
-        <p className="text-xs text-amber-700">Este PDF não tem texto extraível e não pode ser resumido.</p>
+        <p className="text-xs text-warning-text">Este PDF não tem texto extraível e não pode ser resumido.</p>
       )}
     </li>
   )
 }
 
 export function UploadArea({ items, onFiles, onClearFinished }: UploadAreaProps) {
-  const inputId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const hasFinished = items.some((item) => item.status === 'done' || item.status === 'error')
 
@@ -77,14 +77,14 @@ export function UploadArea({ items, onFiles, onClearFinished }: UploadAreaProps)
           <p className="font-medium">Arraste PDFs para cá</p>
           <p className="text-sm text-muted-foreground">Até 50 MB por arquivo. Vários arquivos são enviados um de cada vez.</p>
         </div>
-        <Button asChild>
-          <label htmlFor={inputId} className="cursor-pointer">
-            Escolher PDFs
-          </label>
+        <Button type="button" onClick={() => inputRef.current?.click()}>
+          Escolher PDFs
         </Button>
         <div className="sr-only">
           <Input
-            id={inputId}
+            ref={inputRef}
+            tabIndex={-1}
+            aria-hidden
             type="file"
             accept="application/pdf,.pdf"
             multiple
