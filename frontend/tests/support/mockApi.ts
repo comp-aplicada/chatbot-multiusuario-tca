@@ -9,21 +9,42 @@ interface CallInit {
   body?: BodyInit | null
 }
 
+interface UploadProgress {
+  lengthComputable: boolean
+  loaded: number
+  total: number
+}
+
 export interface MockApiOverrides extends MockApiOptions {
   uploadDelayMs?: number
 }
 
-async function toServerFormData(form: FormData): Promise<FormData> {
-  const serverForm = await new Response(new URLSearchParams()).formData()
+async function toMultipart(form: FormData): Promise<{ body: Uint8Array<ArrayBuffer>; contentType: string }> {
+  const boundary = `----mock-${crypto.randomUUID()}`
+  const encoder = new TextEncoder()
+  const chunks: Uint8Array[] = []
   for (const [name, value] of form.entries()) {
     if (typeof value === 'string') {
-      serverForm.append(name, value)
+      chunks.push(encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`))
     } else {
-      const blob = await new Response(await value.arrayBuffer()).blob()
-      serverForm.append(name, blob, value.name)
+      const type = value.type || 'application/octet-stream'
+      chunks.push(
+        encoder.encode(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${value.name}"\r\nContent-Type: ${type}\r\n\r\n`,
+        ),
+      )
+      chunks.push(new Uint8Array(await value.arrayBuffer()))
+      chunks.push(encoder.encode('\r\n'))
     }
   }
-  return serverForm
+  chunks.push(encoder.encode(`--${boundary}--\r\n`))
+  const body = new Uint8Array(new ArrayBuffer(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)))
+  let offset = 0
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` }
 }
 
 function totalFormBytes(form: FormData): number {
@@ -48,7 +69,12 @@ export function installMockApi(overrides: MockApiOverrides = {}) {
     if (cookies.size > 0) {
       headers.set('Cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     }
-    const body = init.body instanceof FormData ? await toServerFormData(init.body) : (init.body ?? null)
+    let body: BodyInit | null = init.body ?? null
+    if (init.body instanceof FormData) {
+      const multipart = await toMultipart(init.body)
+      body = multipart.body
+      headers.set('Content-Type', multipart.contentType)
+    }
     const response = await api.handle(new Request(new URL(path, TEST_ORIGIN), { method, headers, body }))
     for (const cookie of response.headers.getSetCookie()) {
       const [pair = ''] = cookie.split(';')
@@ -65,7 +91,7 @@ export function installMockApi(overrides: MockApiOverrides = {}) {
   class MockXMLHttpRequest {
     status = 0
     responseText = ''
-    upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null }
+    upload: { onprogress: ((event: UploadProgress) => void) | null } = { onprogress: null }
     onload: (() => void) | null = null
     onerror: (() => void) | null = null
     private method = 'GET'
@@ -79,12 +105,12 @@ export function installMockApi(overrides: MockApiOverrides = {}) {
     send(body: FormData) {
       const total = totalFormBytes(body)
       const run = async () => {
-        this.upload.onprogress?.(new ProgressEvent('progress', { lengthComputable: true, loaded: Math.round(total / 2), total }))
+        this.upload.onprogress?.({ lengthComputable: true, loaded: Math.round(total / 2), total })
         if (uploadDelayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, uploadDelayMs))
         }
         const response = await call(this.url, { method: this.method, body })
-        this.upload.onprogress?.(new ProgressEvent('progress', { lengthComputable: true, loaded: total, total }))
+        this.upload.onprogress?.({ lengthComputable: true, loaded: total, total })
         this.status = response.status
         this.responseText = await response.text()
         this.onload?.()

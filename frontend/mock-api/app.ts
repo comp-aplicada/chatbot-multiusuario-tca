@@ -7,7 +7,6 @@ import {
   apiError,
   errorResponse,
   invalidRequest,
-  isUploadedFile,
   isoDate,
   json,
   noContent,
@@ -126,10 +125,6 @@ export interface MockApi {
   handle(request: Request): Promise<Response>
 }
 
-function toArrayBufferBytes(buffer: ArrayBuffer): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(buffer)
-}
-
 function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? ''
   const cleaned = Array.from(base)
@@ -145,11 +140,6 @@ function sanitizeFileName(name: string): string {
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function stringField(form: FormData, name: string): string {
-  const value = form.get(name)
-  return typeof value === 'string' ? value : ''
 }
 
 export function createMockApi(options: MockApiOptions = {}): MockApi {
@@ -485,11 +475,11 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
   async function register({ request }: Context): Promise<Response> {
     const form = await readFormBody(request)
     const fields: Record<string, string> = {}
-    const fullName = normalizeFullName(stringField(form, 'full_name'))
-    const username = normalizeUsername(stringField(form, 'username'))
-    const email = normalizeEmail(stringField(form, 'email'))
-    const password = stringField(form, 'password')
-    const bio = normalizeBio(form.has('bio') ? stringField(form, 'bio') : null)
+    const fullName = normalizeFullName(form.text('full_name'))
+    const username = normalizeUsername(form.text('username'))
+    const email = normalizeEmail(form.text('email'))
+    const password = form.text('password')
+    const bio = normalizeBio(form.has('bio') ? form.text('bio') : null)
     if (!fullName) fields.full_name = FIELD_MESSAGES.fullName
     if (!username) fields.username = FIELD_MESSAGES.username
     if (!email) fields.email = FIELD_MESSAGES.email
@@ -505,8 +495,8 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     if (emailTaken(email)) {
       throw apiError(409, 'email_taken')
     }
-    const avatarEntry = form.get('avatar')
-    const avatar = isUploadedFile(avatarEntry) ? imageFrom(toArrayBufferBytes(await avatarEntry.arrayBuffer())) : null
+    const avatarFile = form.file('avatar')
+    const avatar = avatarFile ? imageFrom(avatarFile.bytes) : null
     const createdAt = now()
     const user: StoredUser = {
       id: crypto.randomUUID(),
@@ -627,11 +617,11 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
   async function putAvatar({ request }: Context): Promise<Response> {
     const user = await requireUser(request)
     const form = await readFormBody(request)
-    const entry = form.get('avatar')
-    if (!isUploadedFile(entry)) {
+    const entry = form.file('avatar')
+    if (!entry) {
       throw validationError({ avatar: 'Escolha uma imagem.' })
     }
-    user.avatar = imageFrom(toArrayBufferBytes(await entry.arrayBuffer()))
+    user.avatar = imageFrom(entry.bytes)
     user.updatedAt = now()
     return json(200, { user: userJson(user) })
   }
@@ -678,8 +668,8 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
   async function uploadDocument({ request }: Context): Promise<Response> {
     const user = await requireUser(request)
     const form = await readFormBody(request)
-    const entry = form.get('file')
-    if (!isUploadedFile(entry)) {
+    const entry = form.file('file')
+    if (!entry) {
       throw validationError({ file: 'Escolha um arquivo PDF.' })
     }
     if (entry.size > UPLOAD_MAX_BYTES) {
@@ -689,7 +679,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
       throw apiError(409, 'quota_exceeded')
     }
     const name = sanitizeFileName(entry.name)
-    const bytes = toArrayBufferBytes(await entry.arrayBuffer())
+    const bytes = entry.bytes
     if (!name.toLowerCase().endsWith('.pdf') || !hasPdfSignature(bytes)) {
       throw apiError(415, 'unsupported_file')
     }
