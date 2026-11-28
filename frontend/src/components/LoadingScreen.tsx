@@ -1,40 +1,26 @@
-import { MESSAGES } from '../constants.ts'
+import { Button } from '@/components/ui/button.tsx'
+import { Spinner } from '@/components/ui/spinner.tsx'
 
 interface LoadingScreenProps {
-  error: string | null
-  onRetry: () => void
-  onNewChat: () => void
+  error?: string | null
+  onRetry?: () => void
 }
 
-export default function LoadingScreen({ error, onRetry, onNewChat }: LoadingScreenProps) {
+export function LoadingScreen({ error = null, onRetry }: LoadingScreenProps) {
   return (
     <main className="flex min-h-dvh items-center justify-center px-4">
       {error ? (
         <div className="flex max-w-sm flex-col items-center gap-4 text-center">
-          <p role="alert" className="text-red-800">
+          <p role="alert" className="text-destructive">
             {error}
           </p>
-          <div className="flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              className="rounded-lg bg-zinc-900 px-4 py-2 font-medium text-white transition-colors hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
-            >
-              {MESSAGES.retry}
-            </button>
-            <button
-              type="button"
-              onClick={onNewChat}
-              className="rounded-lg border border-zinc-300 px-4 py-2 font-medium transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-900"
-            >
-              {MESSAGES.newChat}
-            </button>
-          </div>
+          {onRetry && <Button onClick={onRetry}>Tentar de novo</Button>}
         </div>
       ) : (
-        <p role="status" className="animate-pulse text-zinc-500">
-          Carregando conversa…
-        </p>
+        <div role="status" className="flex items-center gap-2 text-muted-foreground">
+          <Spinner />
+          <span>Carregando…</span>
+        </div>
       )}
     </main>
   )
