@@ -119,10 +119,29 @@ export interface MockApiOptions {
   completionDelayMs?: number
   now?: () => number
   demoUser?: { email?: string; password?: string }
+  sessionTransport?: 'cookie' | 'header'
+  initialState?: MockApiState
+}
+
+export const SESSION_HEADER = 'X-Mock-Session'
+
+interface StoredSession {
+  userId: string
+  expiresAt: number
+}
+
+export interface MockApiState {
+  users: StoredUser[]
+  sessions: [string, StoredSession][]
+  documents: StoredDocument[]
+  summaries: StoredSummary[]
+  summaryRequests: [string, number[]][]
+  loginFailures: [string, LoginFailures][]
 }
 
 export interface MockApi {
   handle(request: Request): Promise<Response>
+  exportState(): MockApiState
 }
 
 function sanitizeFileName(name: string): string {
@@ -146,9 +165,10 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
   const now = options.now ?? (() => Date.now())
   const processingDelayMs = options.processingDelayMs ?? 1200
   const completionDelayMs = options.completionDelayMs ?? 5000
+  const headerTransport = options.sessionTransport === 'header'
 
   const users = new Map<string, StoredUser>()
-  const sessions = new Map<string, { userId: string; expiresAt: number }>()
+  const sessions = new Map<string, StoredSession>()
   const documents = new Map<string, StoredDocument>()
   const summaries = new Map<string, StoredSummary>()
   const summaryRequests = new Map<string, number[]>()
@@ -201,12 +221,18 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     return withContent ? { ...base, content: summary.status === 'done' ? summary.content : null } : base
   }
 
-  function sessionCookie(token: string): string {
-    return `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/api; Max-Age=${SESSION_TTL_MS / 1000}`
+  function sessionHeaders(token: string): Record<string, string> {
+    if (headerTransport) {
+      return { [SESSION_HEADER]: token }
+    }
+    return { 'Set-Cookie': `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/api; Max-Age=${SESSION_TTL_MS / 1000}` }
   }
 
-  function clearedCookie(): string {
-    return `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/api; Max-Age=0`
+  function clearedSessionHeaders(): Record<string, string> {
+    if (headerTransport) {
+      return { [SESSION_HEADER]: '' }
+    }
+    return { 'Set-Cookie': `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/api; Max-Age=0` }
   }
 
   async function openSession(userId: string): Promise<string> {
@@ -216,7 +242,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
   }
 
   async function currentSessionHash(request: Request): Promise<string | null> {
-    const token = readCookie(request, COOKIE_NAME)
+    const token = headerTransport ? request.headers.get(SESSION_HEADER) : readCookie(request, COOKIE_NAME)
     return token ? sha256Hex(token) : null
   }
 
@@ -511,7 +537,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     }
     users.set(user.id, user)
     const token = await openSession(user.id)
-    return json(201, { user: userJson(user) }, { 'Set-Cookie': sessionCookie(token) })
+    return json(201, { user: userJson(user) }, sessionHeaders(token))
   }
 
   async function login({ request }: Context): Promise<Response> {
@@ -536,7 +562,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     }
     loginFailures.delete(key)
     const token = await openSession(user.id)
-    return json(200, { user: userJson(user) }, { 'Set-Cookie': sessionCookie(token) })
+    return json(200, { user: userJson(user) }, sessionHeaders(token))
   }
 
   async function logout({ request }: Context): Promise<Response> {
@@ -544,7 +570,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     if (hash) {
       sessions.delete(hash)
     }
-    return noContent({ 'Set-Cookie': clearedCookie() })
+    return noContent(clearedSessionHeaders())
   }
 
   async function getMe({ request }: Context): Promise<Response> {
@@ -935,15 +961,59 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
     multi.content = consolidatedSummaryMarkdown([report.name, article.name])
   }
 
-  if (options.seed) {
+  function restore(state: MockApiState) {
+    for (const user of state.users) {
+      users.set(user.id, user)
+    }
+    for (const [hash, session] of state.sessions) {
+      sessions.set(hash, session)
+    }
+    for (const document of state.documents) {
+      documents.set(document.id, document)
+    }
+    for (const summary of state.summaries) {
+      summaries.set(summary.id, summary)
+    }
+    for (const [userId, times] of state.summaryRequests) {
+      summaryRequests.set(userId, times)
+    }
+    for (const [key, failures] of state.loginFailures) {
+      loginFailures.set(key, failures)
+    }
+    for (const summary of summaries.values()) {
+      if (summary.status !== 'pending' && summary.status !== 'processing') {
+        continue
+      }
+      summary.status = 'pending'
+      if (summary.kind === 'multi') {
+        startMulti(summary)
+      } else {
+        startSingle(summary)
+      }
+    }
+  }
+
+  if (options.initialState) {
+    restore(options.initialState)
+  } else if (options.seed) {
     seed()
   }
 
   return {
+    exportState(): MockApiState {
+      return {
+        users: [...users.values()],
+        sessions: [...sessions.entries()],
+        documents: [...documents.values()],
+        summaries: [...summaries.values()],
+        summaryRequests: [...summaryRequests.entries()],
+        loginFailures: [...loginFailures.entries()],
+      }
+    },
     async handle(request: Request): Promise<Response> {
       const url = new URL(request.url)
       try {
-        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
+        if (!headerTransport && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
           checkOrigin(request, url)
         }
         const candidates = routes.filter((route) => route.pattern.test(url.pathname))

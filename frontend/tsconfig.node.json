@@ -16,5 +16,6 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "mock-api"]
+  "include": ["vite.config.ts", "vite.sw.config.ts", "mock-api"],
+  "exclude": ["mock-api/serviceWorker.ts"]
 }

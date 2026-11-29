@@ -4,6 +4,7 @@ import { createBrowserRouter } from 'react-router'
 import { routes } from '@/app/routes.tsx'
 import { AppRoot } from '@/app/AppRoot.tsx'
 import { createAppQueryClient, registerSessionExpiry } from '@/app/queryClient.ts'
+import { startStaticMock } from '@/app/staticMock.ts'
 import { applyTheme } from '@/theme/theme.ts'
 import './index.css'
 
@@ -14,6 +15,9 @@ if (!rootElement) {
 }
 
 applyTheme()
+if (import.meta.env.VITE_STATIC_MOCK === 'true') {
+  await startStaticMock()
+}
 const queryClient = createAppQueryClient()
 const router = createBrowserRouter(routes)
 registerSessionExpiry(router, queryClient)

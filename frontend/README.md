@@ -34,6 +34,13 @@ Os dois abrem em `http://localhost:5040`.
   - PDF com `scan` no nome: o documento fica sem texto e não pode ser resumido.
 - Cookie de sessão `HttpOnly`, checagem de `Origin`, bloqueio na 6ª tentativa de login, limites de 50 MB e de 500 MB e os códigos de erro seguem a spec.
 
+### Demonstração estática (Railway)
+
+- `npm run build:demo` gera um site 100% estático: a mesma API simulada roda no navegador, num service worker (`mock-api/serviceWorker.ts`), e o servidor só entrega arquivos.
+- Os dados de cada visitante ficam no IndexedDB do próprio navegador e sobrevivem ao F5. Para zerar, limpe os dados do site.
+- Como o service worker não vê cookies, a sessão vai num cabeçalho interno e a checagem de `Origin` fica desligada nesse modo.
+- O `Dockerfile` e o `Caddyfile` desta pasta servem o `dist` com o Caddy. O `railway.json` liga o modo de dormir quando o site fica sem acesso.
+
 ## Telas
 
 | Rota | Tela |

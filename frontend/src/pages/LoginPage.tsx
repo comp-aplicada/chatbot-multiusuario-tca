@@ -25,6 +25,7 @@ const loginSchema = z.object({
 type LoginValues = z.infer<typeof loginSchema>
 
 const IS_MOCK_API = import.meta.env.VITE_MOCK_API === 'true'
+const IS_STATIC_MOCK = import.meta.env.VITE_STATIC_MOCK === 'true'
 
 export function LoginPage() {
   const [searchParams] = useSearchParams()
@@ -56,7 +57,12 @@ export function LoginPage() {
               <AlertDescription>{MESSAGES.sessionExpired}</AlertDescription>
             </Alert>
           )}
-          {IS_MOCK_API && !expired && (
+          {IS_STATIC_MOCK && !expired && (
+            <Alert>
+              <AlertDescription>Demonstração com dados simulados no seu navegador: entre com demo e demo12345 ou crie uma conta.</AlertDescription>
+            </Alert>
+          )}
+          {IS_MOCK_API && !IS_STATIC_MOCK && !expired && (
             <Alert>
               <AlertDescription>API simulada: entre com o usuário de teste definido em .env.mock.local (sem ele, demo e demo12345).</AlertDescription>
             </Alert>

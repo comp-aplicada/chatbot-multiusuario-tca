@@ -1,0 +1,27 @@
+{
+	admin off
+	auto_https off
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+
+	header /mock-sw.js Cache-Control "no-cache"
+	header /index.html Cache-Control "no-cache"
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	handle /api/* {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":{"code":"internal_error","message":"Recarregue a página para iniciar a demonstração."}}` 503
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
