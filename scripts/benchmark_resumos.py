@@ -99,8 +99,9 @@ ABORTED = "ABORTADO"
 NOT_MEASURED = "NÃO MEDIDO"
 
 # Seção 6.5, passo 6: caracteres de controle (categoria Cc) exceto \t e \n.
-CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 SPACES = re.compile(r"[ \t]+")
+SPACES_AROUND_NEWLINE = re.compile(r" ?\n ?")
 BLANK_LINES = re.compile(r"\n{3,}")
 
 
@@ -134,9 +135,15 @@ class CorpusDoc:
 
 
 def normalize_page(text: str) -> str:
-    """Normalização da seção 6.5, passo 6, aplicada a uma página."""
+    """Normalização da seção 6.5, passo 6, igual à de backend/app/documents/extract.py.
+
+    Fica copiada aqui para o script rodar sem o backend; se a do extrator mudar,
+    esta muda junto, senão a estimativa local deixa de bater com o text_chars.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = CONTROL_CHARS.sub("", text)
     text = SPACES.sub(" ", text)
+    text = SPACES_AROUND_NEWLINE.sub("\n", text)
     text = BLANK_LINES.sub("\n\n", text)
     return text.strip()
 
