@@ -9,6 +9,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from openai import (
@@ -26,12 +27,23 @@ logger = logging.getLogger(__name__)
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 _THINK_UNCLOSED = re.compile(r"<think>.*\Z", re.DOTALL)
 
-# Quantas tentativas a última chamada a `chat` fez na requisição atual, para o
+# Só para o chat (sai com ele na #58): `complete` devolve as tentativas no
+# LLMResult. Quantas tentativas a última chamada a `chat` fez na requisição atual, para o
 # log da rota (PRD 5.7). Fica num ContextVar para não mudar a assinatura de
 # `chat`: cada requisição roda na sua própria task do asyncio, com uma cópia do
 # contexto, então requisições concorrentes não enxergam o valor umas das outras.
 # A rota lê `llm_attempts.get()` depois do `await llm.chat(...)`, com sucesso ou erro.
 llm_attempts: ContextVar[int] = ContextVar("llm_attempts", default=0)
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    """Resultado de uma chamada: texto limpo, `usage` do provedor e tentativas."""
+
+    text: str
+    prompt_tokens: int
+    completion_tokens: int
+    attempts: int
 
 
 class LLMSettings(Protocol):
@@ -98,30 +110,65 @@ class LLMClient:
     async def chat(
         self, persona: str, history: Sequence[ChatMessage], question: str
     ) -> str:
-        """Pergunta ao LLM. Levanta LLMTimeout ou LLMUnavailable."""
-        s = self._settings
+        """Pergunta do chat. Levanta LLMTimeout ou LLMUnavailable.
+
+        Fica até a #58 remover o chat; o resumo usa `complete`.
+        """
         messages = self.build_messages(persona, history, question)
+        llm_attempts.set(0)
+        result = await self._create(
+            messages,
+            max_tokens=self._settings.llm_max_tokens,
+            kind="chat",
+            on_attempt=llm_attempts.set,
+        )
+        return result.text
+
+    async def complete(
+        self, system: str, user: str, *, max_tokens: int, kind: str = "resumo"
+    ) -> LLMResult:
+        """Uma chamada com system e user prontos (spec 6.7).
+
+        `kind` só aparece nos logs (direct, map, reduce, consolidated).
+        Levanta LLMTimeout ou LLMUnavailable.
+        """
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        return await self._create(messages, max_tokens=max_tokens, kind=kind)
+
+    async def _create(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int,
+        kind: str,
+        on_attempt: Callable[[int], object] | None = None,
+    ) -> LLMResult:
+        s = self._settings
         max_attempts = 1 + s.llm_max_retries
 
-        llm_attempts.set(0)
         for attempt in range(1, max_attempts + 1):
-            llm_attempts.set(attempt)
+            if on_attempt is not None:
+                on_attempt(attempt)
             try:
                 response = await self._client.chat.completions.create(
                     model=s.llm_model,
                     messages=messages,
                     temperature=s.llm_temperature,
-                    max_tokens=s.llm_max_tokens,
+                    max_tokens=max_tokens,
                     extra_body=s.llm_extra_body,
                 )
             except APITimeoutError as exc:
-                logger.warning("llm_timeout attempt=%d", attempt)
+                logger.warning("llm_timeout kind=%s attempt=%d", kind, attempt)
                 raise LLMTimeout() from exc
             except (APIConnectionError, APIStatusError) as exc:
                 if not _is_retryable(exc):
                     assert isinstance(exc, APIStatusError)
                     logger.error(
-                        "llm_error status=%d body=%s",
+                        "llm_error kind=%s status=%d body=%s",
+                        kind,
                         exc.status_code,
                         exc.response.text,
                     )
@@ -129,21 +176,38 @@ class LLMClient:
                 reason = getattr(exc, "status_code", "connection")
                 if attempt == max_attempts:
                     logger.error(
-                        "llm_unavailable attempts=%d reason=%s", attempt, reason
+                        "llm_unavailable kind=%s attempts=%d reason=%s",
+                        kind,
+                        attempt,
+                        reason,
                     )
                     raise LLMUnavailable() from exc
                 delay = 2 ** (attempt - 1)
                 logger.warning(
-                    "llm_retry attempt=%d reason=%s wait_s=%d", attempt, reason, delay
+                    "llm_retry kind=%s attempt=%d reason=%s wait_s=%d",
+                    kind,
+                    attempt,
+                    reason,
+                    delay,
                 )
                 await self._sleep(delay)
                 continue
 
-            content = response.choices[0].message.content if response.choices else None
-            reply = clean_reply(content)
-            if not reply:
-                logger.error("llm_empty_reply attempt=%d", attempt)
+            choice = response.choices[0] if response.choices else None
+            text = clean_reply(choice.message.content if choice else None)
+            if not text:
+                logger.error("llm_empty_reply kind=%s attempt=%d", kind, attempt)
                 raise LLMUnavailable()
-            return reply
+            if choice is not None and choice.finish_reason == "length":
+                # Aceita o texto cortado, mas deixa rastro: se aparecer no
+                # benchmark, o max_tokens desse tipo de chamada sobe (spec 6.7).
+                logger.warning("llm_truncated kind=%s max_tokens=%d", kind, max_tokens)
+            usage = response.usage
+            return LLMResult(
+                text=text,
+                prompt_tokens=usage.prompt_tokens if usage else 0,
+                completion_tokens=usage.completion_tokens if usage else 0,
+                attempts=attempt,
+            )
 
         raise LLMUnavailable()  # inalcançável: o laço sempre retorna ou levanta
