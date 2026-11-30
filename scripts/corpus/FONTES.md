@@ -47,4 +47,12 @@ smoke test usa (seção 11.5).
 
 | Arquivo | Origem (URL) | Licença | Páginas | text_chars | Tokens estimados | Caso |
 |---|---|---|---:|---:|---:|---|
-| `exemplo.pdf` (exemplo, apagar) | https://www.gov.br/... | Domínio público | 8 | 24065 | 8022 | B1, B4, B5 |
+| `eca-2019-mdh.pdf` | Estatuto da Criança e do Adolescente, edição de 2019 do Ministério dos Direitos Humanos: https://www.gov.br/mdh/pt-br/assuntos/noticias/2019/maio/governo-federal-lanca-nova-edicao-do-estatuto-da-crianca-e-do-adolescente-eca/ECA2019digital.pdf | Texto de lei, sem direito autoral (Lei 9.610/98, art. 8º, IV); edição do gov.br | 230 | 378133 | 126045 | B3 (5 trechos) |
+| `estrategia-ia-mcti.pdf` | Estratégia Brasileira de Inteligência Artificial (EBIA), MCTI, 2021: https://www.gov.br/mcti/pt-br/acompanhe-o-mcti/transformacaodigital/ebia.pdf | CC BY-ND 3.0 (conteúdo do gov.br) | 52 | 135260 | 45087 | B2, B4, B5, B6 |
+| `guia-nuvem-ppsi.pdf` | Guia Complementar de Segurança da Informação para Computação em Nuvem, PPSI 2.0 v1.1, MGI: https://www.gov.br/governodigital/pt-br/privacidade-e-seguranca/ppsi-2.0/arquivos/guianuvemppsi2-0-v1-1-110626.pdf | CC BY-ND 3.0 (conteúdo do gov.br) | 49 | 96765 | 32255 | B4, B5 |
+| `pequeno.pdf` | Fascículo "Proteção de dados", cartilhas de segurança da informação da Polícia Federal: https://www.gov.br/pf/pt-br/assuntos/combate-a-crimes-ciberneticos/cartilhas-de-seguranca-da-informacao/fasciculo-protecao-de-dados-digital-policiafederal.pdf | CC BY-ND 3.0 (conteúdo do gov.br) | 26 | 12791 | 4264 | B1, B4, B5; smoke test (11.5) |
+
+Baixados em 30/11/2026. Os 4 têm texto extraível, nenhum tem senha, e somam 5 MB.
+O `text_chars` da tabela é o mesmo que o extrator da API (`app/documents/extract.py`)
+calcula. No B5, o `estrategia-ia-mcti.pdf` (45 mil tokens) é o resumo mais
+demorado entre os 3, e é ele que deve decidir o tempo.
