@@ -8,7 +8,7 @@ import pytest
 import respx
 
 from app.errors import LLMTimeout, LLMUnavailable
-from app.llm.client import LLMClient, clean_reply, llm_attempts
+from app.llm.client import LLMClient, LLMResult, clean_reply, llm_attempts
 from app.llm.personas import PERSONAS
 
 BASE_URL = "https://llm.test/v1"
@@ -36,23 +36,28 @@ class Msg:
     content: str
 
 
-def completion(content: str | None) -> httpx.Response:
-    return httpx.Response(
-        200,
-        json={
-            "id": "chatcmpl-1",
-            "object": "chat.completion",
-            "created": 0,
-            "model": "qwen/qwen3.8-27b",
-            "choices": [
-                {
-                    "index": 0,
-                    "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": content},
-                }
-            ],
-        },
-    )
+def completion(
+    content: str | None,
+    *,
+    finish_reason: str = "stop",
+    usage: dict[str, int] | None = None,
+) -> httpx.Response:
+    body: dict[str, Any] = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "qwen/qwen3.8-27b",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": finish_reason,
+                "message": {"role": "assistant", "content": content},
+            }
+        ],
+    }
+    if usage is not None:
+        body["usage"] = {**usage, "total_tokens": sum(usage.values())}
+    return httpx.Response(200, json=body)
 
 
 def error(status: int) -> httpx.Response:
@@ -296,3 +301,98 @@ async def test_llm_attempts_e_isolado_entre_requisicoes_concorrentes(mock_llm, s
     )
 
     assert resultados == [("lenta", 2), ("rapida", 1)]
+
+
+# complete (resumo, spec 6.7)
+
+USAGE = {"prompt_tokens": 1500, "completion_tokens": 420}
+
+
+async def test_complete_envia_system_user_e_max_tokens(mock_llm, sleep):
+    mock_llm.mock(return_value=completion("## Visão geral\nok", usage=USAGE))
+
+    await make_client(sleep, llm_temperature=0.3).complete(
+        "regras", "<documento>texto</documento>", max_tokens=1200
+    )
+
+    body = sent_body(mock_llm)
+    assert body["messages"] == [
+        {"role": "system", "content": "regras"},
+        {"role": "user", "content": "<documento>texto</documento>"},
+    ]
+    assert body["max_tokens"] == 1200
+    assert body["temperature"] == 0.3
+    assert body["reasoning_effort"] == "none"
+
+
+async def test_complete_devolve_texto_usage_e_tentativas(mock_llm, sleep):
+    mock_llm.side_effect = [
+        error(503),
+        completion("<think>x</think>\n\n## Visão geral\nok", usage=USAGE),
+    ]
+
+    result = await make_client(sleep).complete("s", "u", max_tokens=600)
+
+    assert result == LLMResult(
+        text="## Visão geral\nok", prompt_tokens=1500, completion_tokens=420, attempts=2
+    )
+    assert sleep.calls == [1]
+
+
+async def test_complete_sem_usage_devolve_zero(mock_llm, sleep):
+    mock_llm.mock(return_value=completion("ok"))
+
+    result = await make_client(sleep).complete("s", "u", max_tokens=600)
+
+    assert (result.prompt_tokens, result.completion_tokens) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("respostas", "erro", "chamadas", "esperas"),
+    [
+        ([error(429), error(429), error(429)], LLMUnavailable, 3, [1, 2]),
+        ([error(500), error(502), error(503)], LLMUnavailable, 3, [1, 2]),
+        ([error(401)], LLMUnavailable, 1, []),
+        (httpx.ReadTimeout("demorou"), LLMTimeout, 1, []),
+        ([completion("<think>só pensamento</think>")], LLMUnavailable, 1, []),
+    ],
+)
+async def test_complete_mantem_a_politica_de_erros_do_chat(
+    mock_llm, sleep, respostas, erro, chamadas, esperas
+):
+    mock_llm.side_effect = respostas
+
+    with pytest.raises(erro):
+        await make_client(sleep).complete("s", "u", max_tokens=600)
+
+    assert mock_llm.call_count == chamadas
+    assert sleep.calls == esperas
+
+
+async def test_complete_cortado_por_length_aceita_e_registra_no_log(
+    mock_llm, sleep, caplog
+):
+    mock_llm.mock(
+        return_value=completion("## Visão geral\nmetade", finish_reason="length")
+    )
+
+    result = await make_client(sleep).complete("s", "u", max_tokens=600, kind="map")
+
+    assert result.text == "## Visão geral\nmetade"
+    assert "llm_truncated kind=map max_tokens=600" in caplog.text
+
+
+async def test_complete_sem_corte_nao_registra_llm_truncated(mock_llm, sleep, caplog):
+    mock_llm.mock(return_value=completion("ok"))
+
+    await make_client(sleep).complete("s", "u", max_tokens=600)
+
+    assert "llm_truncated" not in caplog.text
+
+
+async def test_complete_nao_usa_llm_max_tokens_das_configuracoes(mock_llm, sleep):
+    mock_llm.mock(return_value=completion("ok"))
+
+    await make_client(sleep, llm_max_tokens=99).complete("s", "u", max_tokens=1800)
+
+    assert sent_body(mock_llm)["max_tokens"] == 1800
