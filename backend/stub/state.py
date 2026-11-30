@@ -36,8 +36,13 @@ DAILY_LIMIT = 50
 LOGIN_MAX_FAILURES = 5
 LOGIN_LOCKOUT_S = 15 * 60
 DAY_S = 24 * 60 * 60
+# Sem extrator de verdade, um PDF enviado conta 1.800 caracteres por página.
 CHARS_PER_PAGE = 1800
-MAP_REDUCE_MIN_PAGES = 40
+# Estratégia pelos tokens estimados, como a API real (spec 6.1 e 6.6.2).
+CHARS_PER_TOKEN = 3
+SUMMARY_DIRECT_MAX_TOKENS = 60_000
+SUMMARY_CHUNK_TOKENS = 30_000
+SUMMARY_DOC_MAX_TOKENS = 240_000
 
 DEMO_USERNAME = "demo"
 DEMO_PASSWORD = "demo12345"
@@ -47,6 +52,11 @@ DEMO_EMAIL = "demo@tca.local"
 def iso_date(seconds: float) -> str:
     """ISO 8601 em UTC e sem milissegundos, como no contrato (seção 7)."""
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def estimate_tokens(chars: int) -> int:
+    """`ceil(caracteres / 3)`, a estimativa da spec 6.1."""
+    return math.ceil(chars / CHARS_PER_TOKEN)
 
 
 def hash_token(token: str) -> str:
@@ -286,10 +296,12 @@ class StubState:
             self._spawn(self._run_multi(summary))
 
     def _single_strategy(self, document: StoredDocument | None) -> tuple[str, int]:
-        pages = document.page_count if document else 1
-        if pages >= MAP_REDUCE_MIN_PAGES:
-            return "map_reduce", math.ceil(pages / 20) + 1
-        return "direct", 1
+        """Direto até SUMMARY_DIRECT_MAX_TOKENS estimados; acima, um map por
+        trecho de SUMMARY_CHUNK_TOKENS mais o reduce (spec 6.6.2)."""
+        tokens = estimate_tokens(document.text_chars if document else CHARS_PER_PAGE)
+        if tokens <= SUMMARY_DIRECT_MAX_TOKENS:
+            return "direct", 1
+        return "map_reduce", math.ceil(tokens / SUMMARY_CHUNK_TOKENS) + 1
 
     @staticmethod
     def _should_fail(summary: StoredSummary) -> bool:
@@ -316,8 +328,8 @@ class StubState:
         summary.status = "done"
         summary.strategy = strategy
         summary.llm_calls = calls
-        summary.prompt_tokens = math.ceil(
-            (document.text_chars if document else CHARS_PER_PAGE) / 3
+        summary.prompt_tokens = estimate_tokens(
+            document.text_chars if document else CHARS_PER_PAGE
         )
         summary.completion_tokens = 550 + (calls - 1) * 200
         summary.content = single_summary_markdown(
@@ -509,7 +521,7 @@ class StubState:
             summary.status = "done"
             summary.strategy = "direct"
             summary.llm_calls = 1
-            summary.prompt_tokens = math.ceil(document.text_chars / 3)
+            summary.prompt_tokens = estimate_tokens(document.text_chars)
             summary.completion_tokens = 540
             summary.content = single_summary_markdown(
                 document.name, document.page_count

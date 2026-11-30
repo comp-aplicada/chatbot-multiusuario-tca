@@ -557,6 +557,52 @@ async def test_resumo_nasce_pending_e_fica_done_sozinho(logado):
     assert pronto["content"].startswith("## Visão geral")
 
 
+def pdf_de(paginas: int) -> bytes:
+    """PDF com N páginas. No stub, cada página enviada conta 1.800 caracteres,
+    ou seja, 600 tokens estimados."""
+    return build_pdf("Paginas", [["Texto."]] * paginas)
+
+
+@pytest.mark.parametrize(
+    ("paginas", "strategy", "chamadas"),
+    [
+        # 52 páginas = 31.200 tokens: direto, mesmo com mais de 40 páginas.
+        (52, "direct", 1),
+        # 100 páginas = 60.000 tokens, exatamente o limite do direto.
+        (100, "direct", 1),
+        # 101 páginas = 60.600 tokens: 3 trechos de até 30.000 e o reduce.
+        (101, "map_reduce", 4),
+        # 400 páginas = 240.000 tokens, o maior aceito: 8 trechos e o reduce.
+        (400, "map_reduce", 9),
+    ],
+)
+async def test_strategy_vem_dos_tokens_estimados_e_nao_das_paginas(
+    logado, paginas, strategy, chamadas
+):
+    document = await envia_pdf(logado, f"doc-{paginas}.pdf", pdf_de(paginas))
+    pedido = await logado.post("/api/summaries", json={"document_ids": [document["id"]]})
+    assert pedido.status_code == 202
+
+    pronto = await espera_status(logado, pedido.json()["summary"]["id"], "done")
+
+    assert pronto["strategy"] == strategy
+    assert pronto["llm_calls"] == chamadas
+    assert pronto["prompt_tokens"] == paginas * 600
+
+
+async def test_documento_acima_do_teto_de_tokens_nao_pode_ser_resumido(logado):
+    # 401 páginas = 240.600 tokens estimados, acima dos 240.000.
+    document = await envia_pdf(logado, "enorme.pdf", pdf_de(401))
+
+    response = await logado.post("/api/summaries", json={"document_ids": [document["id"]]})
+
+    assert response.status_code == 422
+    assert erro(response) == {
+        "code": "document_too_large_for_summary",
+        "message": 'O documento "enorme.pdf" é grande demais para resumir.',
+    }
+
+
 async def test_resumo_de_varios_documentos_fica_consolidado(logado):
     primeiro = await envia_pdf(logado, "um.pdf")
     segundo = await envia_pdf(logado, "dois.pdf")

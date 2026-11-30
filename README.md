@@ -44,6 +44,10 @@ O front abre em `http://localhost:5040` e o Vite repassa `/api` para a porta
 - Um resumo passa por `pending`, `processing` e `done` em cerca de 6 segundos.
   `STUB_PROCESSING_DELAY_S` e `STUB_COMPLETION_DELAY_S` mudam esses tempos.
 - PDF com `erro` no nome termina em `failed`; com `scan` no nome fica sem texto.
+- Como o stub não extrai o texto, cada página de um PDF enviado conta 1.800
+  caracteres. A `strategy` sai dos tokens estimados (`ceil(caracteres / 3)`),
+  como na API real: até 60 mil é `direct`, acima é `map_reduce`, e acima de
+  240 mil o resumo é recusado com `document_too_large_for_summary`.
 - POST, PUT, PATCH e DELETE exigem `Origin` conhecido (403 `forbidden_origin`).
   Pelo navegador isso é automático; no `curl`, mande o cabeçalho:
 

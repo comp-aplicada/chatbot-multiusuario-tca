@@ -16,9 +16,11 @@ from stub.state import (
     DAY_S,
     MAX_ACTIVE_PER_USER,
     MULTI_MAX_DOCS,
+    SUMMARY_DOC_MAX_TOKENS,
     StoredSource,
     StoredUser,
     StubState,
+    estimate_tokens,
 )
 from stub.validation import is_uuid
 
@@ -37,7 +39,10 @@ router = APIRouter(prefix="/api/summaries", tags=["resumos"])
         404: {"model": ErrorOut, "description": "document_not_found"},
         422: {
             "model": ErrorOut,
-            "description": "invalid_request ou document_without_text",
+            "description": (
+                "invalid_request, document_without_text ou "
+                "document_too_large_for_summary"
+            ),
         },
         429: {
             "model": ErrorOut,
@@ -65,6 +70,16 @@ async def create_summary(
             422,
             "document_without_text",
             f'O documento "{sem_texto.name}" não tem texto extraível para resumir.',
+        )
+    grande = next(
+        (d for d in escolhidos if estimate_tokens(d.text_chars) > SUMMARY_DOC_MAX_TOKENS),
+        None,
+    )
+    if grande is not None:
+        raise ApiError(
+            422,
+            "document_too_large_for_summary",
+            f'O documento "{grande.name}" é grande demais para resumir.',
         )
 
     # Resumos filhos de um resumo múltiplo não contam no limite.
