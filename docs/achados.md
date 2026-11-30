@@ -238,6 +238,7 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 29 | Contar o separador entre páginas dava 9 trechos, não 8 | O maior documento aceito faria uma chamada a mais | O tamanho do trecho conta só o texto das páginas |
 | 30 | O stub decide a `strategy` pelas páginas | Telas e testes contra o stub veem `strategy` e tokens que a API real não dá | Registrado no PR do benchmark; o script segue a spec |
 | 31 | A normalização da spec deixava linhas "em branco" com espaços | `" \n \n \n"` não virava `\n\n` | O extrator tira os espaços colados nas quebras; o benchmark usa a mesma função |
+| 32 | "Fecha #N" no PR não fecha a issue | 0 dos 20 PRs mergeados com "Fecha #" fecharam a issue; o único fechamento automático veio de um "Closes #" | O template de PR passa a usar `Closes #`; as issues abertas foram fechadas à mão |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -320,6 +321,14 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que aconteceu:** a spec (6.5, passo 6) colapsa espaços e tabs num espaço e depois colapsa 3 ou mais quebras de linha em 2. Nessa ordem, `" \n \n \n"` não vira `\n\n`: os espaços continuam entre as quebras, e o PyMuPDF produz muitas linhas assim.
 - **O que fizemos:** o extrator também tira os espaços colados numa quebra de linha antes de colapsar as quebras, e troca `\r` por `\n` antes de remover os caracteres de controle, para não colar palavras (PR #104). O benchmark usa a mesma normalização, para a estimativa local bater com o `text_chars` da API (PR #103).
 - **Para explicar:** o `\n\n` separa parágrafos e é o ponto de corte de uma página grande no map-reduce. Se a normalização deixar esses espaços, o corte por parágrafo não acha os parágrafos.
+
+### 32. "Fecha #N" no PR não fecha a issue (30/11)
+
+- **O que aconteceu:** o #99, o #100 e o #104 entraram com "Fecha #56", "Fecha #64" e "Fecha #65", e as três issues continuaram abertas.
+- **Causa:** o GitHub só reconhece as palavras-chave em inglês: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` e `resolved`, seguidas de `#N`. "Fecha" não está na lista. O template de PR da equipe (`.github/pull_request_template.md`) trazia "Fecha #", então todo PR herdou o problema.
+- **Números:** desde 14/11, 20 PRs mergeados usaram "Fecha #", e nenhum fechou a issue sozinho. As do chatbot e as do front foram fechadas à mão (as 8 do front em 77 s, em 28/11). O único fechamento automático do repositório foi a issue #4, pelo #35, que usava "Closes #4".
+- **O que fizemos:** o template passa a trazer `Closes #`. A palavra-chave fica em inglês, porque só assim o GitHub reconhece. A #64 e a #65 foram fechadas à mão, com um comentário apontando o PR. A #56 fecha pelo #106, que já usa `Closes`.
+- **Para explicar:** no board, a issue de um PR mergeado parecia trabalho pendente. Quem olhava o progresso pelas issues via a equipe mais atrasada do que estava.
 
 ---
 
