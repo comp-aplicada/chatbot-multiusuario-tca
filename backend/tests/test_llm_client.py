@@ -382,6 +382,25 @@ async def test_complete_cortado_por_length_aceita_e_registra_no_log(
     assert "llm_truncated kind=map max_tokens=600" in caplog.text
 
 
+async def test_complete_vazio_por_length_registra_o_finish_reason(
+    mock_llm, sleep, caplog
+):
+    # O max_tokens acabou dentro do <think>: o texto limpo fica vazio.
+    mock_llm.mock(
+        return_value=completion("<think>pensando sem parar", finish_reason="length")
+    )
+
+    with pytest.raises(LLMUnavailable):
+        await make_client(sleep).complete("s", "u", max_tokens=600, kind="map")
+
+    assert (
+        "llm_empty_reply kind=map attempt=1 finish_reason=length max_tokens=600"
+        in caplog.text
+    )
+    assert "llm_truncated" not in caplog.text
+    assert mock_llm.call_count == 1
+
+
 async def test_complete_sem_corte_nao_registra_llm_truncated(mock_llm, sleep, caplog):
     mock_llm.mock(return_value=completion("ok"))
 
