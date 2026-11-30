@@ -238,6 +238,8 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 29 | Contar o separador entre páginas dava 9 trechos, não 8 | O maior documento aceito faria uma chamada a mais | O tamanho do trecho conta só o texto das páginas |
 | 30 | O stub decide a `strategy` pelas páginas | Telas e testes contra o stub veem `strategy` e tokens que a API real não dá | Registrado no PR do benchmark; o script segue a spec |
 | 31 | A normalização da spec deixava linhas "em branco" com espaços | `" \n \n \n"` não virava `\n\n` | O extrator tira os espaços colados nas quebras; o benchmark usa a mesma função |
+| 33 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
+| 34 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -320,6 +322,50 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que aconteceu:** a spec (6.5, passo 6) colapsa espaços e tabs num espaço e depois colapsa 3 ou mais quebras de linha em 2. Nessa ordem, `" \n \n \n"` não vira `\n\n`: os espaços continuam entre as quebras, e o PyMuPDF produz muitas linhas assim.
 - **O que fizemos:** o extrator também tira os espaços colados numa quebra de linha antes de colapsar as quebras, e troca `\r` por `\n` antes de remover os caracteres de controle, para não colar palavras (PR #104). O benchmark usa a mesma normalização, para a estimativa local bater com o `text_chars` da API (PR #103).
 - **Para explicar:** o `\n\n` separa parágrafos e é o ponto de corte de uma página grande no map-reduce. Se a normalização deixar esses espaços, o corte por parágrafo não acha os parágrafos.
+
+### 33. O cache de prefixo da DeepInfra escondia o prefill na calibração (30/11)
+
+- **O que aconteceu:** a primeira rodada do `scripts/calibrar_llm.py` mandou o mesmo texto nas 3 execuções de cada tamanho. Só a 1ª pagou o prefill inteiro; nas outras, o provedor reaproveitou o prefixo já processado:
+
+  | Tokens estimados | 1º token, 1ª execução | 1º token, 2ª e 3ª | Total, 1ª | Total, 2ª e 3ª |
+  |---|---|---|---|---|
+  | 60.000 | 5,3 s | 1,6 e 1,0 s | 17,9 s | 12,2 e 12,2 s |
+  | 120.000 | 11,5 s | 1,5 e 2,2 s | 27,1 s | 14,0 e 13,4 s |
+
+- **Por que importa:** um PDF enviado é texto novo e nunca está no cache. Medidas com cache, 120 mil tokens dariam mediana de 14,0 s, abaixo dos 22 s. Quem olhasse a mediana colocaria o limite do direto no dobro, e a métrica de 30 s cairia em produção. O critério da spec usa o máximo, e por isso a 1ª execução já reprovava os 120 mil, mas com uma medição só por tamanho.
+- **O que fizemos:** cada execução começa num ponto sorteado do texto de origem (`offset` gravado no JSON). Com isso, as 3 execuções ficaram parecidas: o 1º token de 120 mil veio em 13,8, 14,2 e 15,3 s. O script também passou a extrair os PDFs com a mesma normalização do extrator, e o número de caracteres bate com o `text_chars` do `FONTES.md`.
+- **Para explicar:** o cache de prefixo é bom para o chat (o histórico se repete a cada mensagem), mas atrapalha um benchmark que repete a mesma entrada. O tempo de um resumo real é o da chamada sem cache.
+
+### 34. Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s (30/11)
+
+- **Medição** (`Qwen/Qwen3.8-27B`, 550 tokens de saída, 3 execuções por tamanho, cada uma com texto diferente; dados em `docs/calibracao-dados.json`):
+
+  | Tokens estimados | Tokens reais | 1º token (mediana) | Total mín | Total mediana | Total máx | < 22 s |
+  |---|---|---|---|---|---|---|
+  | 15.000 | 14.076 | 1,3 s | 9,8 s | 13,7 s | 13,8 s | sim |
+  | 30.000 | 27.810 | 2,5 s | 12,5 s | 12,9 s | 13,2 s | sim |
+  | 60.000 | 55.970 | 6,1 s | 16,3 s | 16,4 s | 18,7 s | sim |
+  | 120.000 | 112.108 | 14,2 s | 27,0 s | 28,3 s | 36,7 s | não |
+
+- **Como o tempo se divide:** o prefill fica entre 8 mil e 9 mil tokens por segundo (6 s para 56 mil, 14 s para 112 mil). A geração variou de 26 a 65 tokens por segundo, então os 550 tokens de saída levam de 8 a 21 s. A geração pesa mais que a entrada até perto de 100 mil tokens.
+- **Estimativa contra o `usage`, nos PDFs do corpus:**
+
+  | PDF | text_chars | Estimativa | Tokens reais | Caracteres/token | Erro |
+  |---|---|---|---|---|---|
+  | `pequeno.pdf` | 12.791 | 4.264 | 3.527 | 3,63 | +21% |
+  | `estrategia-ia-mcti.pdf` | 135.260 | 45.087 | 32.396 | 4,18 | +39% |
+  | `guia-nuvem-ppsi.pdf` | 96.765 | 32.255 | 24.522 | 3,95 | +32% |
+  | `eca-2019-mdh.pdf` | 378.133 | 126.045 | 104.888 | 3,61 | +20% |
+
+- **O que fizemos:**
+  - `SUMMARY_DIRECT_MAX_TOKENS=60000` e `SUMMARY_CHUNK_TOKENS=30000` ficam como na spec.
+  - O divisor 3 fica: a regra só mandava ajustar se a estimativa errasse mais de 25% para menos, e nos PDFs ela erra para mais.
+  - Duas rodadas custaram perto de US$ 0,36.
+- **Para explicar:**
+  - O texto dos `docs/` (Markdown com tabelas e código, achado 27) tem 3,2 caracteres por token. A prosa dos PDFs tem de 3,6 a 4,2. Então, nos PDFs, a estimativa sobra de 20% a 39%.
+  - Um PDF com 60 mil tokens estimados tem, na prática, de 43 mil a 50 mil tokens reais, e fica mais rápido que os 18,7 s medidos.
+  - O lado ruim é que o map-reduce entra antes do necessário: a EBIA tem 45 mil tokens estimados e 32 mil reais.
+  - Subir o limite exigiria medir de novo, e o benchmark de 06/12 (#70) mede o caso real.
 
 ---
 
