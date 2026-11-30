@@ -76,6 +76,7 @@ def test_trechos_juntam_paginas_inteiras_ate_o_limite():
         [500],
         [0, 0, 0, 10],
         [10, 0, 0, 0],
+        [400, 0, 0],
     ],
 )
 def test_trechos_cobrem_todas_as_paginas_em_ordem_sem_sobreposicao(sizes):
@@ -91,12 +92,21 @@ def test_trechos_cobrem_todas_as_paginas_em_ordem_sem_sobreposicao(sizes):
     for prev, cur in itertools.pairwise(chunks):
         assert cur.first_page in (prev.last_page, prev.last_page + 1)
         if cur.first_page == prev.last_page:  # só acontece dentro de página grande
-            assert prev.first_page <= prev.last_page == cur.last_page
+            assert len(pages[cur.first_page - 1]) > 150
     for c in chunks:  # o limite não conta o separador entre páginas
         assert len(c.text) <= 150 + 2 * (c.last_page - c.first_page)
     # Nenhum texto se perde: os trechos, juntos, têm todo o texto das páginas.
     joined = "".join(c.text.replace("\n\n", "") for c in chunks)
     assert joined == "".join(pages)
+
+
+def test_paginas_vazias_depois_de_pagina_grande_estendem_o_ultimo_trecho():
+    # Depois de uma página cortada, só sobram páginas vazias: elas não viram
+    # trecho próprio, mas a faixa do último trecho tem de chegar ao fim.
+    chunks = split_chunks(["x" * 400, "", ""], chunk_tokens=50, chars_per_token=3)
+
+    assert [(c.first_page, c.last_page) for c in chunks] == [(1, 1), (1, 1), (1, 3)]
+    assert [len(c.text) for c in chunks] == [150, 150, 100]
 
 
 def test_pagina_grande_e_cortada_em_paragrafos():
