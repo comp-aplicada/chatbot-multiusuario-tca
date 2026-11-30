@@ -28,6 +28,7 @@ import argparse
 import json
 import math
 import os
+import random
 import re
 import statistics
 import sys
@@ -70,13 +71,26 @@ class Measure:
     total_s: float
     finish_reason: str | None
     error: str | None = None
+    offset: int = 0  # onde o texto começa dentro do texto de origem
+
+
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
+SPACES = re.compile(r"[ \t]+")
+SPACES_AROUND_NEWLINE = re.compile(r" ?\n ?")
+BLANK_LINES = re.compile(r"\n{3,}")
 
 
 def normalize(text: str) -> str:
-    """Mesma normalização do upload (spec 6.5, passo 6)."""
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
+    """Normalização da spec 6.5, passo 6, igual à de backend/app/documents/extract.py.
+
+    Fica copiada aqui (como no benchmark_resumos.py) para o script rodar sem o
+    backend; se a do extrator mudar, esta muda junto.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = CONTROL_CHARS.sub("", text)
+    text = SPACES.sub(" ", text)
+    text = SPACES_AROUND_NEWLINE.sub("\n", text)
+    text = BLANK_LINES.sub("\n\n", text)
     return text.strip()
 
 
@@ -92,21 +106,30 @@ def source_text() -> str:
     return text
 
 
-def text_of_size(source: str, chars: int) -> str:
-    """Repete o texto de origem até `chars` caracteres, cortando num espaço."""
+def text_of_size(source: str, chars: int, offset: int = 0) -> str:
+    """Repete o texto de origem até `chars` caracteres, cortando num espaço.
+
+    `offset` gira o texto de origem: cada execução começa num ponto diferente.
+    O provedor guarda o prefill de prefixos já vistos (cache de prefixo), e um
+    PDF novo nunca está no cache; com o mesmo texto, a 2ª e a 3ª execução
+    mediam o cache, não o caso real.
+    """
+    offset %= len(source)
+    source = source[offset:] + "\n\n" + source[:offset]
     reps = math.ceil(chars / len(source))
     text = ("\n\n".join([source] * reps))[:chars]
     cut = text.rfind(" ")
     return text[:cut] if cut > chars * 0.99 else text
 
 
-def pdf_text(path: Path) -> str:
+def pdf_pages(path: Path) -> list[str]:
+    """Páginas normalizadas, como o extrator da API grava (spec 6.5)."""
     try:
-        import fitz  # pymupdf
+        import pymupdf
     except ImportError:
-        sys.exit("--pdf precisa do pymupdf: pip install pymupdf")
-    with fitz.open(path) as doc:
-        return "\n\n".join(p for p in (normalize(page.get_text()) for page in doc) if p)
+        sys.exit("--pdf precisa do pymupdf: pip install -r scripts/requirements.txt")
+    with pymupdf.open(path) as doc:
+        return [normalize(page.get_text()) for page in doc]
 
 
 def call(
@@ -156,10 +179,12 @@ def call(
 
 def measure_sizes(args, client, source: str, extra_body: dict) -> list[Measure]:
     measures: list[Measure] = []
+    rng = random.Random()
     for size in args.sizes:
         chars = int(size * args.divisor)
-        text = text_of_size(source, chars)
         for run in range(1, args.runs + 1):
+            offset = rng.randrange(len(source))
+            text = text_of_size(source, chars, offset)
             print(
                 f"  {size:>7} tokens estimados, execução {run}/{args.runs}...",
                 end=" ",
@@ -179,10 +204,13 @@ def measure_sizes(args, client, source: str, extra_body: dict) -> list[Measure]:
                     ttft,
                     total,
                     finish,
+                    offset=offset,
                 )
                 print(f"{total:.1f} s (primeiro token em {ttft:.1f} s)")
             except (httpx.HTTPError, RuntimeError) as exc:
-                m = Measure(size, run, len(text), 0, None, None, 0, 0, None, str(exc))
+                m = Measure(
+                    size, run, len(text), 0, None, None, 0, 0, None, str(exc), offset
+                )
                 print(f"ERRO: {exc}")
             measures.append(m)
             time.sleep(args.pause)
@@ -193,7 +221,11 @@ def measure_pdfs(args, client, extra_body: dict) -> list[dict]:
     """Só a entrada importa aqui: max_tokens=1 deixa a chamada barata."""
     rows = []
     for path in args.pdf:
-        text = pdf_text(path)
+        pages = pdf_pages(path)
+        # O texto enviado junta as páginas com o separador do pipeline; a
+        # estimativa da API conta só o texto das páginas (o text_chars).
+        text = "\n\n".join(p for p in pages if p)
+        text_chars = sum(len(p) for p in pages)
         try:
             _, _, usage, _ = call(client, args.model, text, 1, extra_body)
         except (httpx.HTTPError, RuntimeError) as exc:
@@ -203,11 +235,13 @@ def measure_pdfs(args, client, extra_body: dict) -> list[dict]:
         rows.append(
             {
                 "pdf": path.name,
-                "chars": len(text),
+                "chars": text_chars,
                 "prompt_tokens": usage["prompt_tokens"],
             }
         )
-        print(f"  {path.name}: {len(text)} caracteres, {usage['prompt_tokens']} tokens")
+        print(
+            f"  {path.name}: {text_chars} caracteres, {usage['prompt_tokens']} tokens"
+        )
     return rows
 
 
