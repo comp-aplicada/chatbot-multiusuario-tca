@@ -270,6 +270,7 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
         "/api/documents",
         "/api/documents/{document_id}",
         "/api/documents/{document_id}/file",
+        "/api/dashboard",
     }
 
     # Nenhuma rota ficou com o 422 no formato do FastAPI.

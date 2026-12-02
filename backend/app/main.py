@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.auth.routes import router as auth_router
 from app.config import Settings, get_settings
+from app.dashboard.routes import router as dashboard_router
 from app.db.models import AuthSession, utcnow
 from app.db.session import create_engine, create_session_factory
 from app.documents.extraction import ExtractLimits, PdfExtractor
@@ -163,6 +164,7 @@ def create_app(
     use_contract_errors(app)
     app.include_router(auth_router)
     app.include_router(users_router)
+    app.include_router(dashboard_router)
     app.include_router(documents_router)
     return app
 

@@ -282,6 +282,7 @@ Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padr
 | `tests/test_health.py` | Health com o banco no ar e fora do ar |
 | `tests/test_errors.py`, `test_schemas.py`, `test_config.py` | Catálogo de erros (7.9 e 7.10), objetos do contrato (seção 7) e variáveis (6.1) |
 | `tests/test_llm_client.py`, `test_prompts.py`, `test_extract.py` | Cliente do LLM, prompts de resumo e extração de texto do PDF |
+| `tests/test_dashboard.py` | Contadores (concluídos com filhos, espaço só dos PDFs), os 5 itens mais recentes em ordem e nenhum dado de outro usuário |
 
 **Fixtures para as próximas rotas** (`tests/conftest.py`):
 
