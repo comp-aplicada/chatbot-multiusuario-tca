@@ -21,6 +21,7 @@ Fixtures principais:
 
 import asyncio
 import os
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -66,6 +67,9 @@ def make_settings(**overrides) -> Settings:
         "database_url": os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL),
         "app_origin": ORIGIN,
         "llm_api_key": "chave-de-teste",
+        # O lifespan cria as pastas de upload; o padrão /data não existe fora
+        # do container.
+        "upload_dir": Path(tempfile.mkdtemp(prefix="tca-upload-")),
     }
     return Settings(_env_file=None, **{**values, **overrides})
 

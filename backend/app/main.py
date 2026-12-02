@@ -20,6 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.config import Settings, get_settings
 from app.db.models import utcnow
 from app.db.session import create_engine, create_session_factory
+from app.documents.extraction import ExtractLimits, PdfExtractor
+from app.documents.routes import router as documents_router
+from app.documents.storage import DocumentStorage
 from app.errors import is_database_unavailable, register_error_handlers
 from app.openapi import use_contract_errors
 from app.schemas import HealthOut
@@ -36,6 +39,17 @@ def configure_logging() -> None:
     )
     # O httpx loga uma linha por chamada ao provedor; fica só o que é nosso.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def extract_limits(settings: Settings) -> ExtractLimits:
+    return ExtractLimits(
+        timeout_s=settings.pdf_extract_timeout_s,
+        memory_mb=settings.pdf_extract_memory_mb,
+        max_concurrency=settings.pdf_extract_max_concurrency,
+        queue_timeout_s=settings.pdf_extract_queue_timeout_s,
+        text_max_chars=settings.pdf_text_max_chars,
+        min_text_chars=settings.pdf_min_text_chars,
+    )
 
 
 def create_app(
@@ -61,6 +75,12 @@ def create_app(
         app.state.clock = clock
         app.state.engine = db_engine
         app.state.db_sessions = create_session_factory(db_engine)
+        storage = DocumentStorage(settings.upload_dir)
+        removed = storage.prepare()
+        if removed:
+            logger.info("upload_tmp_cleaned files=%d", removed)
+        app.state.document_storage = storage
+        app.state.pdf_extractor = PdfExtractor(extract_limits(settings))
         try:
             yield
         finally:
@@ -103,6 +123,7 @@ def create_app(
     register_error_handlers(app)
     use_contract_errors(app)
     app.include_router(users_router)
+    app.include_router(documents_router)
     return app
 
 
