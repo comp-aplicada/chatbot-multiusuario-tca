@@ -236,7 +236,7 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 27 | O Qwen3.8 tem perto de 3,1 caracteres por token no texto da equipe | A estimativa `ceil(caracteres / 3)` sobra só 4% a 6%, não os 17% a 33% que a spec supunha (3,5 a 4 por token) | O divisor 3 fica do lado seguro; confirmar na DeepInfra (#63) |
 | 28 | Injeção de prompt pelo texto do PDF | Ordens óbvias não pegaram em nenhuma execução, nem sem defesa; uma "nota ao assistente" sutil apareceu no resumo 1 vez em 20 | Delimitador escapado + regra no system prompt; o checklist manual usa o ataque sutil |
 | 29 | Contar o separador entre páginas dava 9 trechos, não 8 | O maior documento aceito faria uma chamada a mais | O tamanho do trecho conta só o texto das páginas |
-| 30 | O stub decide a `strategy` pelas páginas | Telas e testes contra o stub veem `strategy` e tokens que a API real não dá | Registrado no PR do benchmark; o script segue a spec |
+| 30 | O stub decidia a `strategy` pelas páginas | Telas e testes contra o stub viam `strategy` e tokens que a API real não dá | O #98 passou a decidir pelos tokens estimados; o `text_chars` do stub continua sendo páginas × 1.800 |
 | 31 | A normalização da spec deixava linhas "em branco" com espaços | `" \n \n \n"` não virava `\n\n` | O extrator tira os espaços colados nas quebras; o benchmark usa a mesma função |
 | 32 | O commit depois do `yield` do `get_db` rodava com a resposta já pronta | Um commit que falhasse devolveria 200 de uma gravação que não aconteceu | `Depends(get_db, scope="function")`, do FastAPI 0.121; há teste |
 | 33 | Com o banco fora do ar, o asyncpg levanta o `OSError` do socket sem embrulho, e o Starlette repassa ao Uvicorn | Cada requisição imprimia um traceback inteiro, e um 503 exigia reconhecer `OSError` | `OSError` vira 503 só se saiu de dentro do driver; o handler roda antes do Starlette repassar |
@@ -312,10 +312,10 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que fizemos:** o tamanho do trecho conta só o texto das páginas, igual ao `text_chars` e ao `SUMMARY_DOC_MAX_TOKENS`, que também ignoram o separador. Há teste para os dois extremos dos padrões da spec: 180 mil caracteres vão direto, e 720 mil dão 8 trechos (PR #101).
 - **Para explicar:** os limites precisam usar a mesma conta em todo lugar. Uma diferença de 2 caracteres por página custou uma chamada ao LLM a mais no pior caso.
 
-### 30. O stub decide a `strategy` pelas páginas (30/11)
+### 30. O stub decidia a `strategy` pelas páginas (30/11, corrigido em 01/12)
 
 - **O que aconteceu:** rodando o `scripts/benchmark_resumos.py` contra o stub do #98, os casos B2 e B6 abortaram. O stub marca `map_reduce` todo PDF com 40 páginas ou mais, e um PDF de 46 páginas com 50 mil tokens estimados (direto, pela spec) voltou como `map_reduce`. O stub também calcula `text_chars` como `páginas × 1800`, então os tokens que ele devolve não batem com a estimativa (8.022 estimados contra 4.800 no stub, num PDF de 8 páginas).
-- **O que fizemos:** o benchmark segue a spec e confere a `strategy` (PR #103). Com um PDF de menos páginas, B2 e B6 passam contra o stub. A API real (#68) decide pelos tokens.
+- **O que fizemos:** o benchmark segue a spec e confere a `strategy` (PR #103). A Maria Eduarda corrigiu o stub no #98 (mergeado em 01/12): agora ele decide pelos tokens estimados, `ceil(text_chars / 3)`, como a spec. O `text_chars` do stub continua sendo `páginas × 1.800`, então os tokens ainda não batem com os do PDF real. A EBIA (52 páginas) vira 31.200 tokens no stub e 45.087 na API, e as duas dão `direct`. A API real (#68) usa o `text_chars` extraído.
 - **Também apareceu:** o objeto resumo da spec (7.5) não tem `is_child`. O benchmark só consegue saber que um `single` é filho porque ele é o único resumo de um documento recém-enviado. Se o front quiser marcar os filhos na lista, falta esse campo no contrato.
 - **Para explicar:** o stub serve para o front andar, mas números de desempenho e regras de negócio só valem contra a API real.
 
