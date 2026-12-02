@@ -7,8 +7,7 @@ das configurações (.env). Trocar Groq por DeepInfra é mudar o .env.
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Sequence
-from contextvars import ContextVar
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -20,21 +19,11 @@ from openai import (
 )
 
 from app.errors import LLMTimeout, LLMUnavailable
-from app.llm.personas import PERSONAS
 
 logger = logging.getLogger(__name__)
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 _THINK_UNCLOSED = re.compile(r"<think>.*\Z", re.DOTALL)
-
-# Só para o chat (sai com ele na #58): `complete` devolve as tentativas no
-# LLMResult. Quantas tentativas a última chamada a `chat` fez na requisição atual, para o
-# log da rota (PRD 5.7). Fica num ContextVar para não mudar a assinatura de
-# `chat`: cada requisição roda na sua própria task do asyncio, com uma cópia do
-# contexto, então requisições concorrentes não enxergam o valor umas das outras.
-# A rota lê `llm_attempts.get()` depois do `await llm.chat(...)`, com sucesso ou erro.
-llm_attempts: ContextVar[int] = ContextVar("llm_attempts", default=0)
-
 
 @dataclass(frozen=True)
 class LLMResult:
@@ -53,14 +42,7 @@ class LLMSettings(Protocol):
     llm_extra_body: dict[str, Any]
     llm_timeout_s: float
     llm_max_retries: int
-    llm_max_tokens: int
     llm_temperature: float
-    history_window: int
-
-
-class ChatMessage(Protocol):
-    role: str
-    content: str
 
 
 def clean_reply(text: str | None) -> str:
@@ -95,35 +77,6 @@ class LLMClient:
             max_retries=0,
         )
 
-    def build_messages(
-        self, persona: str, history: Sequence[ChatMessage], question: str
-    ) -> list[dict[str, str]]:
-        """System prompt da persona + últimas HISTORY_WINDOW mensagens + pergunta."""
-        window = self._settings.history_window
-        recent = list(history)[-window:] if window > 0 else []
-        return [
-            {"role": "system", "content": PERSONAS[persona]},
-            *({"role": m.role, "content": m.content} for m in recent),
-            {"role": "user", "content": question},
-        ]
-
-    async def chat(
-        self, persona: str, history: Sequence[ChatMessage], question: str
-    ) -> str:
-        """Pergunta do chat. Levanta LLMTimeout ou LLMUnavailable.
-
-        Fica até a #58 remover o chat; o resumo usa `complete`.
-        """
-        messages = self.build_messages(persona, history, question)
-        llm_attempts.set(0)
-        result = await self._create(
-            messages,
-            max_tokens=self._settings.llm_max_tokens,
-            kind="chat",
-            on_attempt=llm_attempts.set,
-        )
-        return result.text
-
     async def complete(
         self, system: str, user: str, *, max_tokens: int, kind: str = "resumo"
     ) -> LLMResult:
@@ -144,14 +97,11 @@ class LLMClient:
         *,
         max_tokens: int,
         kind: str,
-        on_attempt: Callable[[int], object] | None = None,
     ) -> LLMResult:
         s = self._settings
         max_attempts = 1 + s.llm_max_retries
 
         for attempt in range(1, max_attempts + 1):
-            if on_attempt is not None:
-                on_attempt(attempt)
             try:
                 response = await self._client.chat.completions.create(
                     model=s.llm_model,
