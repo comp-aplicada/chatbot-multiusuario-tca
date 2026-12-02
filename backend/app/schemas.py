@@ -159,6 +159,8 @@ class SummaryOut(BaseModel):
     created_at: UtcDatetime
     finished_at: UtcDatetime | None
     duration_ms: int | None
+    # true nos resumos individuais gerados dentro de um consolidado (6.6.2)
+    is_child: bool
 
     @classmethod
     def _fields(
@@ -188,6 +190,7 @@ class SummaryOut(BaseModel):
             "created_at": summary.created_at,
             "finished_at": summary.finished_at,
             "duration_ms": summary.duration_ms,
+            "is_child": summary.is_child,
         }
 
     @classmethod

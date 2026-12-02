@@ -76,6 +76,7 @@ class SummaryOut(BaseModel):
     created_at: str
     finished_at: str | None
     duration_ms: int | None
+    is_child: bool
     content: str | None = None
 
 
