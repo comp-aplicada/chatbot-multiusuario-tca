@@ -251,6 +251,17 @@ cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
 - Swagger: <http://localhost:8000/api/docs>
 - `curl http://localhost:8000/api/health` responde `{"status":"ok","database":"ok","model":"..."}`, ou 503 com `"database":"error"` se o Postgres estiver fora do ar.
 - `POST`, `PUT`, `PATCH` e `DELETE` em `/api/*` exigem `Origin` igual ao `APP_ORIGIN` (403 `forbidden_origin`). No `curl`, mande `-H "Origin: http://localhost:5040"`.
+- Cadastro, login e logout em `/api/auth/*` (seção 7.2). Para testar pelo `curl`, guardando o cookie da sessão:
+
+```bash
+curl -s -c /tmp/tca.txt -H "Origin: http://localhost:5040" -F full_name="Maria Eduarda" -F username=maria -F email=maria@exemplo.com -F password=senha-forte-123 http://localhost:8000/api/auth/register
+```
+
+```bash
+curl -s -b /tmp/tca.txt http://localhost:8000/api/users/me
+```
+
+O cookie sai com `Secure` quando `COOKIE_SECURE=true` (o padrão). O `curl` e o Chrome tratam `http://localhost` como origem segura e devolvem o cookie mesmo assim; para não depender disso em outro navegador, use `COOKIE_SECURE=false` no `.env` local.
 
 ### 6. Rodar os testes
 
@@ -258,12 +269,14 @@ cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
 cd backend && .venv/bin/python -m pytest
 ```
 
-Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padrão: o `app_test` do container acima). No começo, o esquema é recriado pela migração do Alembic, o que também testa a migração; antes de cada teste, as tabelas são esvaziadas com `TRUNCATE ... CASCADE`. Sem a variável definida e sem o container no ar, esses testes são pulados com o motivo; com ela definida (como no CI), banco fora do ar é falha. O LLM é sempre simulado: nenhum teste usa a rede ou a chave.
+Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padrão: o `app_test` do container acima). No começo, o esquema é recriado pela migração do Alembic, o que também testa a migração; antes de cada teste, as tabelas são esvaziadas com `TRUNCATE ... CASCADE`. Sem a variável definida e sem o container no ar, esses testes são pulados com o motivo; com ela definida (como no CI), banco fora do ar é falha. Como os testes apagam o esquema inteiro, eles **só rodam num banco cujo nome termina em `_test`**: uma `TEST_DATABASE_URL` apontando para produção por engano falha antes de tocar em qualquer tabela. O LLM é sempre simulado: nenhum teste usa a rede ou a chave.
 
 | Arquivo | O que cobre |
 |---|---|
 | `tests/test_db.py` | Migração igual aos modelos, índices, restrições e cascatas da seção 5, commit e rollback do `get_db` |
 | `tests/test_auth.py` | `current_user` (cookie ausente, desconhecido ou expirado), token guardado só como SHA-256, flags do cookie |
+| `tests/test_auth_routes.py` | Cadastro (regras de cada campo, 409, foto), login por username ou email, bloqueio na 6ª tentativa, logout, limpeza horária e logs sem dados sensíveis |
+| `tests/test_avatar.py`, `test_passwords.py` | Foto regravada em WebP sem EXIF e recusa de bombas; Argon2id e o hash fixo do usuário inexistente |
 | `tests/test_origin.py` | Checagem de `Origin` e `Referer` contra CSRF |
 | `tests/test_health.py` | Health com o banco no ar e fora do ar |
 | `tests/test_errors.py`, `test_schemas.py`, `test_config.py` | Catálogo de erros (7.9 e 7.10), objetos do contrato (seção 7) e variáveis (6.1) |
