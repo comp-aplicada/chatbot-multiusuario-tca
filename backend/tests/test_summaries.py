@@ -556,24 +556,32 @@ async def test_startup_marca_resumos_presos_como_interrupted(
     assert rows[done_id].status == "done"
 
 
-async def test_shutdown_cancela_a_tarefa_e_grava_interrupted(
+async def test_shutdown_cancela_a_tarefa_e_grava_interrupted_com_contadores(
     db, engine, settings, clock, user, logged_client, make_document
 ):
-    document = await make_document()
+    """Os maps terminam, o reduce fica pendurado e o servidor desliga: a
+    task é cancelada (não espera o LLM) e o resumo guarda as chamadas feitas."""
+    document = await make_document([TEXT * 2, TEXT * 2, TEXT * 2])
+    llm = FakeLLM(delay=lambda call: 30 if call.kind == "reduce" else 0)
     app = create_app(settings, engine=engine, clock=clock)
-    async with app.router.lifespan_context(app):
-        llm = FakeLLM(delay=30)
-        app.state.summary_runner.pipeline = SummaryPipeline(llm)
-        async with http_client(app) as anonymous:
-            token_client = await logged_client(user)
-            anonymous.cookies = token_client.cookies
-            created = (await create(anonymous, document.id)).json()["summary"]
-            for _ in range(50):
-                if llm.in_flight:
-                    break
-                await asyncio.sleep(0.05)
-            assert llm.in_flight == 1
+    async with asyncio.timeout(10):  # sem o cancel, o shutdown esperaria 30 s
+        async with app.router.lifespan_context(app):
+            runner = app.state.summary_runner
+            runner.pipeline = SummaryPipeline(
+                llm, PipelineConfig(direct_max_tokens=200, chunk_tokens=100)
+            )
+            async with http_client(app) as anonymous:
+                anonymous.cookies = (await logged_client(user)).cookies
+                created = (await create(anonymous, document.id)).json()["summary"]
+                for _ in range(100):
+                    if llm.calls_of("reduce"):
+                        break
+                    await asyncio.sleep(0.05)
+                maps = len(llm.calls_of("map"))
+                assert maps >= 2 and llm.in_flight == 1
 
+    assert llm.in_flight == 0
+    assert runner.running == 0
     summary = await db.scalar(
         select(Summary)
         .where(Summary.id == UUID(created["id"]))
@@ -581,3 +589,82 @@ async def test_shutdown_cancela_a_tarefa_e_grava_interrupted(
     )
     assert summary.status == "failed"
     assert summary.error_code == "interrupted"
+    assert summary.llm_calls == maps
+    assert summary.content is None
+
+
+# --- robustez da tarefa ---------------------------------------------------
+
+
+async def test_duration_ms_conta_desde_o_pedido(
+    api, clock, fake, runner, make_document
+):
+    def slow_text(call):
+        clock.advance(seconds=5)
+        return "## Visão geral\nok"
+
+    fake.text = slow_text
+    document = await make_document()
+
+    created = (await create(api, document.id)).json()["summary"]
+    await runner.wait_idle()
+
+    assert (await fetch(api, created["id"]))["duration_ms"] == 5000
+
+
+async def test_nul_na_saida_do_modelo_e_removido(api, fake, runner, make_document):
+    fake.text = "## Visão geral\nantes\x00depois"
+    document = await make_document()
+
+    created = (await create(api, document.id)).json()["summary"]
+    await runner.wait_idle()
+
+    done = await fetch(api, created["id"])
+    assert done["status"] == "done"
+    assert done["content"] == "## Visão geral\nantesdepois"
+
+
+@pytest.mark.parametrize("stage", ["_start", "_finish"])
+async def test_falha_de_banco_na_tarefa_nao_deixa_resumo_preso(
+    api, fake, runner, make_document, monkeypatch, caplog, stage
+):
+    async def broken(*args, **kwargs):
+        raise RuntimeError("texto secreto do resumo")
+
+    monkeypatch.setattr(runner, stage, broken)
+    document = await make_document()
+
+    created = (await create(api, document.id)).json()["summary"]
+    await runner.wait_idle()
+
+    failed = await fetch(api, created["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "internal_error"
+    assert "texto secreto" not in caplog.text
+    assert "summary_task_error" in caplog.text
+
+
+async def test_timeout_que_nao_e_o_da_tarefa_vira_internal_error(
+    api, fake, runner, make_document
+):
+    fake.error = TimeoutError()
+    document = await make_document()
+
+    created = (await create(api, document.id)).json()["summary"]
+    await runner.wait_idle()
+
+    assert (await fetch(api, created["id"]))["error"]["code"] == "internal_error"
+
+
+async def test_pedidos_em_paralelo_respeitam_o_limite_de_ativos(
+    api, settings, fake, runner, make_document
+):
+    fake.delay = 1
+    documents = [await make_document(name=f"{i}.pdf") for i in range(10)]
+
+    responses = await asyncio.gather(*(create(api, d.id) for d in documents))
+
+    statuses = sorted(r.status_code for r in responses)
+    assert statuses.count(202) == settings.summary_max_active_per_user
+    assert statuses.count(429) == 10 - settings.summary_max_active_per_user
+    await runner.wait_idle()
