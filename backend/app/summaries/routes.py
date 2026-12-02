@@ -138,6 +138,14 @@ async def create_summary(
         # O consolidado entra na #69; até lá o pedido é recusado sem gravar nada.
         raise invalid_request("o resumo consolidado ainda não está disponível.")
 
+    # Trava a linha do usuário: dois POSTs dele ao mesmo tempo passam um de
+    # cada vez pelas contagens de ativos e do limite diário (sem isso, 10
+    # pedidos em paralelo passavam todos). NO KEY UPDATE não briga com o
+    # KEY SHARE que o INSERT de um documento faz na mesma linha.
+    await db.execute(
+        select(User.id).where(User.id == user.id).with_for_update(key_share=True)
+    )
+
     # FOR SHARE: uma exclusão simultânea espera este commit e então vê o
     # resumo pending (409 document_in_use).
     found = {
