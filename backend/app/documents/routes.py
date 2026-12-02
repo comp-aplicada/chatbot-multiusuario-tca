@@ -53,6 +53,11 @@ def _error(*codes: str) -> dict[int | str, dict[str, object]]:
     }
 
 
+def short(value: UUID) -> str:
+    """IDs nos logs só com os 8 primeiros caracteres (spec 6.9)."""
+    return str(value)[:8]
+
+
 def parse_document_id(document_id: str) -> UUID:
     """ID malformado responde 404 `document_not_found`, não 422 (T-SEC)."""
     try:
@@ -135,7 +140,7 @@ async def upload_document(
         # O Content-Type é do cliente: só entra no log (6.5, passo 4).
         logger.info(
             "document_rejected user=%s code=%s size=%s content_type=%s",
-            user.id,
+            short(user.id),
             code,
             size,
             file.content_type,
@@ -193,10 +198,10 @@ async def upload_document(
         await asyncio.to_thread(storage.discard, temp.path)
 
     logger.info(
-        "document_uploaded user=%s document=%s size=%d pages=%d chars=%d "
+        "document_uploaded user=%s doc=%s size=%d pages=%d chars=%d "
         "has_text=%s extract_ms=%d",
-        user.id,
-        document.id,
+        short(user.id),
+        short(document.id),
         document.size_bytes,
         document.page_count,
         document.text_chars,
@@ -291,7 +296,7 @@ async def get_document_file(
     document = await get_owned_document(db, user, document_id)
     path = storage.absolute(document.storage_path)
     if not await asyncio.to_thread(path.is_file):
-        logger.error("document_file_missing document=%s", document.id)
+        logger.error("document_file_missing doc=%s", short(document.id))
         raise ApiError("document_not_found")
     disposition = "attachment" if download else "inline"
     return FileResponse(
@@ -339,10 +344,12 @@ async def delete_document(
     try:
         await asyncio.to_thread(path.unlink)
     except FileNotFoundError:
-        logger.error("document_file_orphan document=%s reason=missing", document.id)
+        logger.error("document_file_orphan doc=%s reason=missing", short(document.id))
     except OSError as exc:
         logger.error(
-            "document_file_orphan document=%s error=%s", document.id, type(exc).__name__
+            "document_file_orphan doc=%s error=%s",
+            short(document.id),
+            type(exc).__name__,
         )
-    logger.info("document_deleted user=%s document=%s", user.id, document.id)
+    logger.info("document_deleted user=%s doc=%s", short(user.id), short(document.id))
     return Response(status_code=204)

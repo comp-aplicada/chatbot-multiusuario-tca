@@ -607,3 +607,20 @@ def test_prepare_apaga_uploads_interrompidos(tmp_path):
     assert removed == 2
     assert list(storage.tmp_dir.iterdir()) == []
     assert kept.exists()
+
+
+async def test_logs_de_documento_usam_ids_curtos(api, user, caplog):
+    caplog.set_level("INFO")
+    body = (await upload(api, pdf_bytes([LOREM]))).json()["document"]
+    await upload(api, PNG, name="foto.pdf")
+
+    assert (
+        f"document_uploaded user={str(user.id)[:8]} doc={body['id'][:8]} "
+        in caplog.text
+    )
+    assert (
+        f"document_rejected user={str(user.id)[:8]} code=unsupported_file"
+        in caplog.text
+    )
+    assert str(user.id) not in caplog.text
+    assert body["id"] not in caplog.text
