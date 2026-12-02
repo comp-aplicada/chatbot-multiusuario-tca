@@ -24,7 +24,11 @@ Fixtures principais:
 """
 
 import asyncio
+import atexit
+import functools
 import os
+import shutil
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -71,7 +75,18 @@ def make_settings(**overrides) -> Settings:
         "app_origin": ORIGIN,
         "llm_api_key": "chave-de-teste",
     }
+    if "upload_dir" not in overrides:
+        # O lifespan cria as pastas de upload; o padrão /data não existe fora
+        # do container. Uma pasta só por execução, apagada no fim.
+        values["upload_dir"] = _default_upload_dir()
     return Settings(_env_file=None, **{**values, **overrides})
+
+
+@functools.cache
+def _default_upload_dir() -> Path:
+    path = Path(tempfile.mkdtemp(prefix="tca-upload-"))
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
 
 
 # Banco de teste
