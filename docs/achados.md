@@ -241,6 +241,8 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 32 | O commit depois do `yield` do `get_db` rodava com a resposta já pronta | Um commit que falhasse devolveria 200 de uma gravação que não aconteceu | `Depends(get_db, scope="function")`, do FastAPI 0.121; há teste |
 | 33 | Com o banco fora do ar, o asyncpg levanta o `OSError` do socket sem embrulho, e o Starlette repassa ao Uvicorn | Cada requisição imprimia um traceback inteiro, e um 503 exigia reconhecer `OSError` | `OSError` vira 503 só se saiu de dentro do driver; o handler roda antes do Starlette repassar |
 | 34 | O `compare_metadata` do Alembic não compara restrições `CHECK` | Tirar um `CHECK` do modelo não quebrava o teste "migração igual aos modelos" | Teste próprio que compara os `CHECK` do banco com os dos modelos |
+| 35 | O Pillow só avisa, sem recusar, imagens entre 1x e 2x o `MAX_IMAGE_PIXELS` | Uma foto de 25 a 50 milhões de pixels passaria pelo limite da spec | O aviso vira erro, e a API confere largura × altura antes de decodificar |
+| 36 | O `email-validator` recusa domínios reservados, como `.local` | O `demo@tca.local` do stub e da simulação do front não se cadastra na API real | Testes e benchmark usam `example.com`; o stub segue como está |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -348,6 +350,18 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que aconteceu:** o teste "migração igual aos modelos" usa o `compare_metadata` do Alembic, o mesmo do `--autogenerate`. Apagando o `CHECK (username = lower(username))` do modelo, o teste continuou passando: o Alembic não detecta `CHECK` adicionado ou removido.
 - **O que fizemos:** um teste à parte lê os `CHECK` do banco migrado e compara com os do `models.py`.
 - **Para explicar:** o `--autogenerate` é um rascunho. Toda migração gerada precisa ser lida antes do commit.
+
+### 35. O Pillow só avisa, sem recusar, imagens um pouco acima do limite (01/12)
+
+- **O que aconteceu:** a spec (6.4) limita a foto a 25 milhões de pixels com `Image.MAX_IMAGE_PIXELS = 25_000_000`. Mas o Pillow só levanta `DecompressionBombError` acima do **dobro** desse valor; entre 1x e 2x, ele emite um `DecompressionBombWarning` e abre a imagem normalmente. Um PNG de 5001 × 5000 (25 milhões de pixels e 5 mil, poucos KB no disco) passaria.
+- **O que fizemos:** em `users/avatar.py`, o aviso vira erro (`warnings.simplefilter("error", ...)`), e a API confere largura × altura antes de decodificar. As duas barreiras respondem 415 `unsupported_image`, e há teste com 5001 × 5000 e com 7000 × 7000 (PR da #59).
+- **Para explicar:** o nome da configuração sugere um limite, mas o comportamento padrão é outro. Vale ler a documentação de toda proteção que a gente liga.
+
+### 36. O `email-validator` recusa domínios reservados (01/12)
+
+- **O que aconteceu:** a spec (7.2) valida o email com o `email-validator`. Ele recusa domínios de uso especial (`.local`, `.test`, `localhost`) e domínios sem ponto. O `demo@tca.local` da usuária de demonstração do stub e da simulação do front não se cadastra na API real.
+- **O que fizemos:** a API valida sem consultar DNS (`check_deliverability=False`), para não depender de rede num cadastro. Os testes e o benchmark usam `example.com`, que é aceito. O stub continua com o `demo@tca.local`, porque ele não passa pela API real.
+- **Para explicar:** dados de exemplo também precisam seguir as regras de produção, senão a demonstração quebra no dia.
 ---
 
 ## Perguntas que o professor pode fazer
