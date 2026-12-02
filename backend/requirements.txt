@@ -9,6 +9,10 @@ asyncpg>=0.30
 alembic>=1.14
 # Formulários multipart: cadastro com foto e upload de PDF.
 python-multipart>=0.0.9
+# Autenticação (spec, seções 6.3 e 6.4): Argon2id, foto de perfil e email.
+argon2-cffi>=23.1
+pillow>=11
+email-validator>=2.2
 # openai 3.x usa httpx2, que o respx não intercepta nos testes; fica no 2.x.
 openai>=2.54,<3
 # Extração de texto dos PDFs, num subprocesso isolado (app/documents/extract.py).
