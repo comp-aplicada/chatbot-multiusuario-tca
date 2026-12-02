@@ -7,8 +7,9 @@ usuário responde 404, igual a um ID que não existe (6.3, autorização).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -23,8 +24,13 @@ from app.config import Settings
 from app.db.models import Document, DocumentText, Summary, SummarySource, User
 from app.db.session import DbSession
 from app.documents.extraction import ExtractionError, PdfExtractor
-from app.documents.storage import DocumentStorage, UploadTooLarge, sanitize_name
-from app.errors import ERRORS, ApiError
+from app.documents.storage import (
+    DocumentStorage,
+    TempUpload,
+    UploadTooLarge,
+    sanitize_name,
+)
+from app.errors import ERRORS, ApiError, invalid_request
 from app.schemas import (
     DocumentDetail,
     DocumentEnvelope,
@@ -56,6 +62,24 @@ def _error(*codes: str) -> dict[int | str, dict[str, object]]:
 def short(value: UUID) -> str:
     """IDs nos logs só com os 8 primeiros caracteres (spec 6.9)."""
     return str(value)[:8]
+
+
+async def save_upload_or_discard(
+    storage: DocumentStorage, source: BinaryIO, max_bytes: int
+) -> TempUpload:
+    """Copia numa thread. Se a requisição for cancelada no meio, a thread
+    continua até o fim; aqui ela é esperada e o temporário, apagado, para não
+    sobrar arquivo até o próximo startup."""
+    copy = asyncio.ensure_future(
+        asyncio.to_thread(storage.save_upload, source, max_bytes)
+    )
+    try:
+        return await asyncio.shield(copy)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            temp = await copy
+            await asyncio.to_thread(storage.discard, temp.path)
+        raise
 
 
 def parse_document_id(document_id: str) -> UUID:
@@ -148,8 +172,8 @@ async def upload_document(
         return ApiError(code)
 
     try:
-        temp = await asyncio.to_thread(
-            storage.save_upload, file.file, settings.upload_max_bytes
+        temp = await save_upload_or_discard(
+            storage, file.file, settings.upload_max_bytes
         )
     except UploadTooLarge:
         raise reject("file_too_large") from None
@@ -165,6 +189,10 @@ async def upload_document(
         if not name.lower().endswith(".pdf") or not temp.starts_with_pdf_magic:
             raise reject("unsupported_file", temp.size_bytes)
 
+        # Fecha a transação de leitura (current_user e cota) antes da fila e
+        # da extração, que somam até 90 s: sem isso, cada upload lento segura
+        # uma conexão do pool "idle in transaction".
+        await db.commit()
         try:
             extracted = await extractor.extract(temp.path)
         except ExtractionError as exc:
@@ -226,6 +254,8 @@ async def list_documents(
 ) -> DocumentPage:
     """Do mais novo para o mais antigo. `q` busca no nome sem diferenciar
     maiúsculas, com `%` e `_` tratados como texto."""
+    if q and "\x00" in q:
+        raise invalid_request("q não pode conter o caractere NUL.")
     filters = [Document.user_id == user.id]
     if q and q.strip():
         pattern = f"%{escape_like(q.strip())}%"
