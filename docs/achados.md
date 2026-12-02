@@ -236,11 +236,14 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 27 | O Qwen3.8 tem perto de 3,1 caracteres por token no texto da equipe | A estimativa `ceil(caracteres / 3)` sobra só 4% a 6%, não os 17% a 33% que a spec supunha (3,5 a 4 por token) | O divisor 3 fica do lado seguro; confirmar na DeepInfra (#63) |
 | 28 | Injeção de prompt pelo texto do PDF | Ordens óbvias não pegaram em nenhuma execução, nem sem defesa; uma "nota ao assistente" sutil apareceu no resumo 1 vez em 20 | Delimitador escapado + regra no system prompt; o checklist manual usa o ataque sutil |
 | 29 | Contar o separador entre páginas dava 9 trechos, não 8 | O maior documento aceito faria uma chamada a mais | O tamanho do trecho conta só o texto das páginas |
-| 30 | O stub decide a `strategy` pelas páginas | Telas e testes contra o stub veem `strategy` e tokens que a API real não dá | Registrado no PR do benchmark; o script segue a spec |
+| 30 | O stub decidia a `strategy` pelas páginas | Telas e testes contra o stub viam `strategy` e tokens que a API real não dá | O #98 passou a decidir pelos tokens estimados; o `text_chars` do stub continua sendo páginas × 1.800 |
 | 31 | A normalização da spec deixava linhas "em branco" com espaços | `" \n \n \n"` não virava `\n\n` | O extrator tira os espaços colados nas quebras; o benchmark usa a mesma função |
 | 32 | O commit depois do `yield` do `get_db` rodava com a resposta já pronta | Um commit que falhasse devolveria 200 de uma gravação que não aconteceu | `Depends(get_db, scope="function")`, do FastAPI 0.121; há teste |
 | 33 | Com o banco fora do ar, o asyncpg levanta o `OSError` do socket sem embrulho, e o Starlette repassa ao Uvicorn | Cada requisição imprimia um traceback inteiro, e um 503 exigia reconhecer `OSError` | `OSError` vira 503 só se saiu de dentro do driver; o handler roda antes do Starlette repassar |
 | 34 | O `compare_metadata` do Alembic não compara restrições `CHECK` | Tirar um `CHECK` do modelo não quebrava o teste "migração igual aos modelos" | Teste próprio que compara os `CHECK` do banco com os dos modelos |
+| 35 | "Fecha #N" no PR não fecha a issue | 0 dos 20 PRs mergeados com "Fecha #" fecharam a issue; o único fechamento automático veio de um "Closes #" | O template de PR passa a usar `Closes #`; as issues abertas foram fechadas à mão |
+| 36 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
+| 37 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -311,10 +314,10 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que fizemos:** o tamanho do trecho conta só o texto das páginas, igual ao `text_chars` e ao `SUMMARY_DOC_MAX_TOKENS`, que também ignoram o separador. Há teste para os dois extremos dos padrões da spec: 180 mil caracteres vão direto, e 720 mil dão 8 trechos (PR #101).
 - **Para explicar:** os limites precisam usar a mesma conta em todo lugar. Uma diferença de 2 caracteres por página custou uma chamada ao LLM a mais no pior caso.
 
-### 30. O stub decide a `strategy` pelas páginas (30/11)
+### 30. O stub decidia a `strategy` pelas páginas (30/11, corrigido em 01/12)
 
 - **O que aconteceu:** rodando o `scripts/benchmark_resumos.py` contra o stub do #98, os casos B2 e B6 abortaram. O stub marca `map_reduce` todo PDF com 40 páginas ou mais, e um PDF de 46 páginas com 50 mil tokens estimados (direto, pela spec) voltou como `map_reduce`. O stub também calcula `text_chars` como `páginas × 1800`, então os tokens que ele devolve não batem com a estimativa (8.022 estimados contra 4.800 no stub, num PDF de 8 páginas).
-- **O que fizemos:** o benchmark segue a spec e confere a `strategy` (PR #103). Com um PDF de menos páginas, B2 e B6 passam contra o stub. A API real (#68) decide pelos tokens.
+- **O que fizemos:** o benchmark segue a spec e confere a `strategy` (PR #103). A Maria Eduarda corrigiu o stub no #98 (mergeado em 01/12): agora ele decide pelos tokens estimados, `ceil(text_chars / 3)`, como a spec. O `text_chars` do stub continua sendo `páginas × 1.800`, então os tokens ainda não batem com os do PDF real. A EBIA (52 páginas) vira 31.200 tokens no stub e 45.087 na API, e as duas dão `direct`. A API real (#68) usa o `text_chars` extraído.
 - **Também apareceu:** o objeto resumo da spec (7.5) não tem `is_child`. O benchmark só consegue saber que um `single` é filho porque ele é o único resumo de um documento recém-enviado. Se o front quiser marcar os filhos na lista, falta esse campo no contrato.
 - **Para explicar:** o stub serve para o front andar, mas números de desempenho e regras de negócio só valem contra a API real.
 
@@ -348,6 +351,59 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que aconteceu:** o teste "migração igual aos modelos" usa o `compare_metadata` do Alembic, o mesmo do `--autogenerate`. Apagando o `CHECK (username = lower(username))` do modelo, o teste continuou passando: o Alembic não detecta `CHECK` adicionado ou removido.
 - **O que fizemos:** um teste à parte lê os `CHECK` do banco migrado e compara com os do `models.py`.
 - **Para explicar:** o `--autogenerate` é um rascunho. Toda migração gerada precisa ser lida antes do commit.
+### 35. "Fecha #N" no PR não fecha a issue (30/11)
+
+- **O que aconteceu:** o #99, o #100 e o #104 entraram com "Fecha #56", "Fecha #64" e "Fecha #65", e as três issues continuaram abertas.
+- **Causa:** o GitHub só reconhece as palavras-chave em inglês: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` e `resolved`, seguidas de `#N`. "Fecha" não está na lista. O template de PR da equipe (`.github/pull_request_template.md`) trazia "Fecha #", então todo PR herdou o problema.
+- **Números:** desde 14/11, 20 PRs mergeados usaram "Fecha #", e nenhum fechou a issue sozinho. As do chatbot e as do front foram fechadas à mão (as 8 do front em 77 s, em 28/11). O único fechamento automático do repositório foi a issue #4, pelo #35, que usava "Closes #4".
+- **O que fizemos:** o template passa a trazer `Closes #`. A palavra-chave fica em inglês, porque só assim o GitHub reconhece. A #64 e a #65 foram fechadas à mão, com um comentário apontando o PR. A #56 fecha pelo #106, que já usa `Closes`.
+- **Confirmação (01/12):** o #101, o #102 e o #106 foram os primeiros PRs da equipe com `Closes #`, e no merge a #66, a #63 e a #56 fecharam sozinhas.
+- **Para explicar:** no board, a issue de um PR mergeado parecia trabalho pendente. Quem olhava o progresso pelas issues via a equipe mais atrasada do que estava.
+
+### 36. O cache de prefixo da DeepInfra escondia o prefill na calibração (30/11)
+
+- **O que aconteceu:** a primeira rodada do `scripts/calibrar_llm.py` mandou o mesmo texto nas 3 execuções de cada tamanho. Só a 1ª pagou o prefill inteiro; nas outras, o provedor reaproveitou o prefixo já processado:
+
+  | Tokens estimados | 1º token, 1ª execução | 1º token, 2ª e 3ª | Total, 1ª | Total, 2ª e 3ª |
+  |---|---|---|---|---|
+  | 60.000 | 5,3 s | 1,6 e 1,0 s | 17,9 s | 12,2 e 12,2 s |
+  | 120.000 | 11,5 s | 1,5 e 2,2 s | 27,1 s | 14,0 e 13,4 s |
+
+- **Por que importa:** um PDF enviado é texto novo e nunca está no cache. Medidas com cache, 120 mil tokens dariam mediana de 14,0 s, abaixo dos 22 s. Quem olhasse a mediana colocaria o limite do direto no dobro, e a métrica de 30 s cairia em produção. O critério da spec usa o máximo, e por isso a 1ª execução já reprovava os 120 mil, mas com uma medição só por tamanho.
+- **O que fizemos:** cada execução começa num ponto sorteado do texto de origem (`offset` gravado no JSON). Com isso, as 3 execuções ficaram parecidas: o 1º token de 120 mil veio em 13,8, 14,2 e 15,3 s. O script também passou a extrair os PDFs com a mesma normalização do extrator, e o número de caracteres bate com o `text_chars` do `FONTES.md`.
+- **Para explicar:** o cache de prefixo é bom para o chat (o histórico se repete a cada mensagem), mas atrapalha um benchmark que repete a mesma entrada. O tempo de um resumo real é o da chamada sem cache.
+
+### 37. Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s (30/11)
+
+- **Medição** (`Qwen/Qwen3.8-27B`, 550 tokens de saída, 3 execuções por tamanho, cada uma com texto diferente; dados em `docs/calibracao-dados.json`):
+
+  | Tokens estimados | Tokens reais | 1º token (mediana) | Total mín | Total mediana | Total máx | < 22 s |
+  |---|---|---|---|---|---|---|
+  | 15.000 | 14.076 | 1,3 s | 9,8 s | 13,7 s | 13,8 s | sim |
+  | 30.000 | 27.810 | 2,5 s | 12,5 s | 12,9 s | 13,2 s | sim |
+  | 60.000 | 55.970 | 6,1 s | 16,3 s | 16,4 s | 18,7 s | sim |
+  | 120.000 | 112.108 | 14,2 s | 27,0 s | 28,3 s | 36,7 s | não |
+
+- **Como o tempo se divide:** o prefill fica entre 8 mil e 9 mil tokens por segundo (6 s para 56 mil, 14 s para 112 mil). A geração variou de 26 a 65 tokens por segundo, então os 550 tokens de saída levam de 8 a 21 s. A geração pesa mais que a entrada até perto de 100 mil tokens.
+- **Estimativa contra o `usage`, nos PDFs do corpus:**
+
+  | PDF | text_chars | Estimativa | Tokens reais | Caracteres/token | Erro |
+  |---|---|---|---|---|---|
+  | `pequeno.pdf` | 12.791 | 4.264 | 3.527 | 3,63 | +21% |
+  | `estrategia-ia-mcti.pdf` | 135.260 | 45.087 | 32.396 | 4,18 | +39% |
+  | `guia-nuvem-ppsi.pdf` | 96.765 | 32.255 | 24.522 | 3,95 | +32% |
+  | `eca-2019-mdh.pdf` | 378.133 | 126.045 | 104.888 | 3,61 | +20% |
+
+- **O que fizemos:**
+  - `SUMMARY_DIRECT_MAX_TOKENS=60000` e `SUMMARY_CHUNK_TOKENS=30000` ficam como na spec.
+  - O divisor 3 fica: a regra só mandava ajustar se a estimativa errasse mais de 25% para menos, e nos PDFs ela erra para mais.
+  - Duas rodadas custaram perto de US$ 0,36.
+- **Para explicar:**
+  - O texto dos `docs/` (Markdown com tabelas e código, achado 27) tem 3,2 caracteres por token. A prosa dos PDFs tem de 3,6 a 4,2. Então, nos PDFs, a estimativa sobra de 20% a 39%.
+  - Um PDF com 60 mil tokens estimados tem, na prática, de 43 mil a 50 mil tokens reais, e fica mais rápido que os 18,7 s medidos.
+  - O lado ruim é que o map-reduce entra antes do necessário: a EBIA tem 45 mil tokens estimados e 32 mil reais.
+  - Subir o limite exigiria medir de novo, e o benchmark de 06/12 (#70) mede o caso real.
+
 ---
 
 ## Perguntas que o professor pode fazer

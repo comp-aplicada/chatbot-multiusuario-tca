@@ -282,7 +282,7 @@ llm_calls                                           -- só inserção; uma linha
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://app:<senha>@db:5432/app` | Conexão da API com o Postgres |
 | `POSTGRES_PASSWORD` | (secreto) | Senha do usuário `app`, lida pelo container `db` |
-| `APP_ORIGIN` | `https://fundos.dev.br` (local: `http://localhost:5173`; com `docker-compose.local.yml`: `http://localhost:8080`) | Origem aceita na checagem de CSRF (seção 6.3) |
+| `APP_ORIGIN` | `https://fundos.dev.br` (local: `http://localhost:5040`, a porta do Vite; com `docker-compose.local.yml`: `http://localhost:8080`) | Origem aceita na checagem de CSRF (seção 6.3) |
 | `COOKIE_SECURE` | `true` (local: `false`) | Atributo `Secure` do cookie de sessão |
 | `AUTH_SESSION_TTL_H` | `12` | Validade absoluta da sessão de login |
 | `LOGIN_MAX_FAILURES` | `5` | Falhas de login por IP e login antes do bloqueio |
@@ -305,7 +305,7 @@ llm_calls                                           -- só inserção; uma linha
 | `LLM_MAX_RETRIES` | `2` | Mantido |
 | `LLM_TEMPERATURE` | `0.3` | Mais baixa que no chat, para o resumo ficar fiel ao texto |
 | `LLM_MAX_CONCURRENCY` | `8` | Chamadas simultâneas ao provedor, somando todos os usuários |
-| `SUMMARY_DIRECT_MAX_TOKENS` | `60000` | Acima disso (estimado), o resumo usa map-reduce. Valor inicial; a calibração da seção 6.6.4 (#63) confirma ou ajusta |
+| `SUMMARY_DIRECT_MAX_TOKENS` | `60000` | Acima disso (estimado), o resumo usa map-reduce. Confirmado na calibração de 30/11 (6.6.4, achado 37): com 60 mil, a pior chamada levou 18,7 s; com 120 mil, 36,7 s |
 | `SUMMARY_CHUNK_TOKENS` | `30000` | Tamanho de cada trecho no map-reduce |
 | `SUMMARY_DOC_MAX_TOKENS` | `240000` | Acima disso o documento não pode ser resumido (com os padrões: cerca de 720 mil caracteres, até 8 trechos) |
 | `SUMMARY_MULTI_MAX_DOCS` | `10` | Máximo de documentos num resumo consolidado |
@@ -318,7 +318,7 @@ Saem as variáveis do chat: `SESSION_TTL_MIN`, `SESSION_MAX`, `HISTORY_WINDOW`, 
 
 **Provedor:** desenvolvimento e produção usam a DeepInfra. O Groq gratuito sai: o limite de 8.000 tokens por minuto (achado 2) não comporta nem um PDF de 20 páginas. Os testes automáticos usam LLM falso e não gastam crédito. Cada integrante que precisar testar com o modelo real usa a chave da equipe; o Eduardo carrega US$ 10 de crédito na DeepInfra até 28/11 e confere o saldo no check-in diário.
 
-**Estimativa de tokens:** `tokens ≈ ceil(caracteres / 3)`, conservadora para português (o tokenizador do Qwen fica perto de 3,5 a 4 caracteres por token). Na medição de 28/11, o Eduardo compara a estimativa com o `usage.prompt_tokens` devolvido pela DeepInfra em 5 PDFs do corpus e ajusta o divisor se a estimativa errar mais de 25% para menos. O resultado entra em `docs/achados.md`.
+**Estimativa de tokens:** `tokens ≈ ceil(caracteres / 3)`, conservadora para português. A regra era ajustar o divisor se a estimativa errasse mais de 25% para menos contra o `usage.prompt_tokens` da DeepInfra em PDFs do corpus. Na medição de 30/11 (achado 37), os 4 PDFs do corpus deram de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais. O divisor 3 fica.
 
 ### 6.2 Banco (`db/`) (dona: Maria Eduarda)
 
@@ -475,6 +475,8 @@ O texto exato dos prompts é ajustado pelo Eduardo durante a calibração. Qualq
 Orçamento de tempo do caso mais comum (documento de até `SUMMARY_DIRECT_MAX_TOKENS` tokens estimados, cerca de 180 mil caracteres com o padrão, resumo direto): fila (perto de 0) + prefill da entrada + cerca de 550 tokens de saída a 51 tokens/s (perto de 11 s). Sobra perto de 19 s para o prefill.
 
 Até **28/11**, o Eduardo mede na DeepInfra o tempo total de uma chamada com 15, 30, 60 e 120 mil tokens de entrada e 550 de saída, 3 vezes cada, e define `SUMMARY_DIRECT_MAX_TOKENS` como o maior valor cuja medição máxima fique abaixo de **22 s**. Se nenhum valor de 30 mil para cima passar, o padrão vira 30 mil e o `SUMMARY_CHUNK_TOKENS` cai para 15 mil. O resultado e a tabela entram em `docs/achados.md`.
+
+**Resultado (30/11, achados 36 e 37):** 60 mil passou, com a pior chamada em 18,7 s; 120 mil não passou (36,7 s). O `SUMMARY_DIRECT_MAX_TOKENS` fica em 60000 e o `SUMMARY_CHUNK_TOKENS` em 30000. Cada execução manda um texto diferente: com o mesmo texto, o cache de prefixo do provedor pula o prefill e esconde o tempo real.
 
 O consolidado é o caso mais apertado: um nível de resumos individuais em paralelo mais uma chamada consolidada. Para cumprir a métrica, a demo e o benchmark B4 usam documentos que já têm resumo individual, e o B5 mede o caso sem reaproveitamento (seção 11.6).
 
@@ -763,25 +765,25 @@ Mapa de ameaças e controles. A coluna "Teste" aponta a suíte da seção 11 em 
 
 | Rota | Tela | Conteúdo |
 |---|---|---|
-| `/entrar` | Login | Username ou email, senha, link para cadastro. Mostra "Sua sessão expirou" quando chega por um 401 |
-| `/cadastro` | Cadastro | Campos da seção 7.2, prévia da foto, erros de cada campo embaixo dele |
+| `/login` | Login | Username ou email, senha, link para cadastro. Mostra "Sua sessão expirou" quando chega por um 401 |
+| `/signup` | Cadastro | Campos da seção 7.2, prévia da foto, erros de cada campo embaixo dele |
 | `/` | Dashboard | Saudação com foto e nome, contadores, barra de uso da cota, atalhos "Enviar PDF" e "Meus documentos", documentos e resumos recentes |
-| `/documentos` | Documentos | Área de upload (arrastar ou botão, várias seleções enviadas uma de cada vez com progresso), busca por nome, tabela com caixas de seleção, barra de ação "Resumir" (1) ou "Gerar resumo consolidado" (2 a 10) |
-| `/documentos/:id` | Documento | Visualizador do PDF, metadados, botões de baixar, resumir e excluir, e os resumos desse documento |
-| `/resumos` | Resumos | Lista com status, documentos de origem, tempo de geração e filtro por documento |
-| `/resumos/:id` | Resumo | Status com cronômetro enquanto gera; Markdown pronto; metadados (tempo, modelo, estratégia, documentos); copiar, baixar `.md`, gerar de novo e excluir |
-| `/perfil` | Perfil | Dados (username e data de criação só para leitura), edição de nome, email e descrição, troca de foto e de senha |
+| `/documents` | Documentos | Área de upload (arrastar ou botão, várias seleções enviadas uma de cada vez com progresso), busca por nome, tabela com caixas de seleção, barra de ação "Resumir" (1) ou "Gerar resumo consolidado" (2 a 10) |
+| `/documents/:id` | Documento | Visualizador do PDF, metadados, botões de baixar, resumir e excluir, e os resumos desse documento |
+| `/summaries` | Resumos | Lista com status, documentos de origem, tempo de geração e filtro por documento |
+| `/summaries/:id` | Resumo | Status com cronômetro enquanto gera; Markdown pronto; metadados (tempo, modelo, estratégia, documentos); copiar, baixar `.md`, gerar de novo e excluir |
+| `/profile` | Perfil | Dados (username e data de criação só para leitura), edição de nome, email e descrição, troca de foto e de senha |
 | `*` | Não encontrado | Link para o dashboard |
 
 **Layout:** cabeçalho com foto e menu do usuário (Perfil, Sair) e navegação Início, Documentos e Resumos. Barra lateral no desktop e menu recolhível no celular. Funciona a partir de 360 px.
 
 ### 9.2 Comportamento
 
-- **Sessão:** ao carregar, o app chama `GET /api/users/me`. Com 200, guarda o usuário num contexto; com 401, manda para `/entrar?next=<rota>`. Depois do login, volta para `next` (só aceita caminhos internos que começam com `/`, contra open redirect).
-- **401 `unauthenticated`** em qualquer chamada, exceto a checagem inicial de `GET /api/users/me` (que só redireciona, sem aviso), limpa o contexto e manda para `/entrar?next=<rota>` com o aviso de sessão expirada. O 401 `invalid_credentials` do login só mostra a `message` no formulário.
+- **Sessão:** ao carregar, o app chama `GET /api/users/me`. Com 200, guarda o usuário num contexto; com 401, manda para `/login?next=<rota>`. Depois do login, volta para `next` (só aceita caminhos internos que começam com `/`, contra open redirect).
+- **401 `unauthenticated`** em qualquer chamada, exceto a checagem inicial de `GET /api/users/me` (que só redireciona, sem aviso), limpa o contexto e manda para `/login?next=<rota>&expired=1`, que mostra o aviso de sessão expirada. O 401 `invalid_credentials` do login só mostra a `message` no formulário.
 - **Upload:** antes de enviar, o front recusa arquivo sem `.pdf` ou acima de 50 MB, com a mesma mensagem da API. O envio usa `XMLHttpRequest` para mostrar o progresso, dentro do `api/client.ts`. Um 413 sem JSON (vindo do Nginx) vira a mensagem de `file_too_large`.
 - **Seleção:** a seleção sobrevive à busca e à paginação. A barra de ação mostra quantos estão selecionados e desabilita o botão acima de 10 ou quando algum selecionado não tem texto, explicando o motivo.
-- **Resumo em andamento:** depois do 202, vai para `/resumos/:id` e consulta o status a cada 2 s. Depois de 60 s, passa a consultar a cada 5 s. Para de consultar ao sair da tela, ou em `done` ou `failed`. O cronômetro mostra o tempo desde `created_at`.
+- **Resumo em andamento:** depois do 202, vai para `/summaries/:id` e consulta o status a cada 2 s. Depois de 60 s, passa a consultar a cada 5 s. Para de consultar ao sair da tela, ou em `done` ou `failed`. O cronômetro mostra o tempo desde `created_at`.
 - **PDF:** `<iframe src="/api/documents/{id}/file">`, com o link "Abrir em nova aba" como alternativa para navegadores de celular que não mostram PDF embutido.
 - **Erros:** mostram a `message` da API. Rede fora ou resposta que não é JSON mostram a mensagem genérica do chatbot.
 - `api/client.ts` continua sendo o único lugar com `fetch` e `XMLHttpRequest`. Todas as URLs são relativas, então o cookie vai junto sem configuração extra.
@@ -889,7 +891,7 @@ Os testes usam um banco Postgres de teste (`TEST_DATABASE_URL`; local via `docke
 
 ### 11.2 Front (Vitest + Testing Library, `fetch` e XHR simulados) (Izaías)
 
-Rota protegida manda para `/entrar` e volta para `next`; `next` externo é ignorado; cadastro mostra erro de campo vindo do 422 e do 409; upload recusa arquivo grande ou não PDF sem chamar a API; progresso aparece; seleção múltipla habilita o consolidado entre 2 e 10 e explica quando desabilita; pedido de resumo navega para o detalhe e a consulta para em `done`; `failed` mostra a mensagem e "Gerar de novo"; Markdown sem HTML (teste do chat mantido); 401 no meio do uso volta para o login; edição de perfil atualiza o cabeçalho.
+Rota protegida manda para `/login` e volta para `next`; `next` externo é ignorado; cadastro mostra erro de campo vindo do 422 e do 409; upload recusa arquivo grande ou não PDF sem chamar a API; progresso aparece; seleção múltipla habilita o consolidado entre 2 e 10 e explica quando desabilita; pedido de resumo navega para o detalhe e a consulta para em `done`; `failed` mostra a mensagem e "Gerar de novo"; Markdown sem HTML (teste do chat mantido); 401 no meio do uso volta para o login; edição de perfil atualiza o cabeçalho.
 
 ### 11.3 Contrato
 
@@ -1022,9 +1024,10 @@ Os critérios de aceite do enunciado e como cada um é verificado estão na seç
 
 ## 17. Questões em aberto
 
-| Questão | Dono | Prazo |
+| Questão | Dono | Situação |
 |---|---|---|
-| Quem da equipe é o responsável pela submissão da tarefa | Equipe, na call de 27/11 | 27/11 |
-| Região da AWS (a mesma da EC2 atual) | Pedro | 27/11 |
-| Valor final de `SUMMARY_DIRECT_MAX_TOKENS` e do divisor da estimativa de tokens | Eduardo | 28/11 |
-| t3.small basta ou sobe para t3.medium | Pedro | 05/12, com `docker stats` do benchmark |
+| Quem da equipe é o responsável pela submissão da tarefa | Equipe, na call de 27/11 | **Decidida:** o Pedro responde a tarefa no SIGAA (#87) |
+| Região da AWS (a mesma da EC2 atual) | Pedro | Aberta; confirmar antes de criar a VPC (#72) |
+| Valor final de `SUMMARY_DIRECT_MAX_TOKENS` | Eduardo | **Decidida:** fica em 60000. Na calibração de 30/11 na DeepInfra (6.6.4, #63), a pior chamada levou 18,7 s com 60 mil tokens e 36,7 s com 120 mil (achado 37, no #102) |
+| Divisor da estimativa de tokens | Eduardo | **Decidida:** fica em 3. Nos 4 PDFs do corpus, a DeepInfra contou de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais (achados 27 e 37) |
+| t3.small basta ou sobe para t3.medium | Pedro | Aberta; decide em 05/12, com o `docker stats` do benchmark (#70) |
