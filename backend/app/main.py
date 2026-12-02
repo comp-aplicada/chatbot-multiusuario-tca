@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings, get_settings
+from app.dashboard.routes import router as dashboard_router
 from app.db.models import utcnow
 from app.db.session import create_engine, create_session_factory
 from app.errors import is_database_unavailable, register_error_handlers
@@ -103,6 +104,7 @@ def create_app(
     register_error_handlers(app)
     use_contract_errors(app)
     app.include_router(users_router)
+    app.include_router(dashboard_router)
     return app
 
 
