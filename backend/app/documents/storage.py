@@ -56,7 +56,15 @@ def sanitize_name(raw: str | None) -> str:
     name = _NAME_CONTROL.sub("", name).strip()
     if name in {"", ".", ".."}:
         name = "documento.pdf"
-    return name[:NAME_MAX_CHARS]
+    if len(name) > NAME_MAX_CHARS:
+        # Corta o começo do nome e mantém a extensão: um PDF de nome longo
+        # não pode virar 415 por perder o ".pdf".
+        stem, dot, ext = name.rpartition(".")
+        if dot and stem and len(ext) <= 10:
+            name = stem[: NAME_MAX_CHARS - len(ext) - 1] + "." + ext
+        else:
+            name = name[:NAME_MAX_CHARS]
+    return name
 
 
 class DocumentStorage:
