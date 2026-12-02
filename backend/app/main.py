@@ -8,7 +8,7 @@ Antes de subir, o esquema do banco precisa estar na versão atual:
 """
 
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -21,9 +21,13 @@ from app.config import Settings, get_settings
 from app.db.models import utcnow
 from app.db.session import create_engine, create_session_factory
 from app.errors import is_database_unavailable, register_error_handlers
+from app.llm.client import LLMClient
 from app.openapi import use_contract_errors
 from app.schemas import HealthOut
 from app.security import make_origin_middleware
+from app.summaries.pipeline import PipelineConfig, SummaryPipeline
+from app.summaries.routes import router as summaries_router
+from app.summaries.runner import SummaryRunner
 from app.users.routes import router as users_router
 
 logger = logging.getLogger(__name__)
@@ -36,6 +40,27 @@ def configure_logging() -> None:
     )
     # O httpx loga uma linha por chamada ao provedor; fica só o que é nosso.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+async def _with_database(step: Callable[[], Awaitable[object]], when: str) -> None:
+    """Com o banco fora do ar, a API sobe (e desce) mesmo assim: o health
+    responde 503 e os resumos presos são marcados no próximo startup."""
+    try:
+        await step()
+    except Exception as exc:
+        if not is_database_unavailable(exc):
+            raise
+        logger.error(
+            "summaries_recover_skipped when=%s error=%s", when, type(exc).__name__
+        )
+
+
+def pipeline_config(settings: Settings) -> PipelineConfig:
+    return PipelineConfig(
+        direct_max_tokens=settings.summary_direct_max_tokens,
+        chunk_tokens=settings.summary_chunk_tokens,
+        max_concurrency=settings.llm_max_concurrency,
+    )
 
 
 def create_app(
@@ -61,9 +86,19 @@ def create_app(
         app.state.clock = clock
         app.state.engine = db_engine
         app.state.db_sessions = create_session_factory(db_engine)
+        runner = SummaryRunner(
+            app.state.db_sessions,
+            SummaryPipeline(LLMClient(settings), pipeline_config(settings)),
+            job_timeout_s=settings.summary_job_timeout_s,
+            clock=clock,
+        )
+        app.state.summary_runner = runner
+        # Antes de aceitar requisições: nada que estava rodando sobreviveu.
+        await _with_database(runner.recover_interrupted, "startup")
         try:
             yield
         finally:
+            await _with_database(runner.shutdown, "shutdown")
             if own_engine:
                 await db_engine.dispose()
 
@@ -103,6 +138,7 @@ def create_app(
     register_error_handlers(app)
     use_contract_errors(app)
     app.include_router(users_router)
+    app.include_router(summaries_router)
     return app
 
 

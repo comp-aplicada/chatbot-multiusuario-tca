@@ -1,5 +1,6 @@
 """Formato de erro e catálogo de códigos (spec, seções 7.8 a 7.10)."""
 
+import json
 import logging
 
 import httpx
@@ -258,7 +259,14 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
     schema = create_app(make_settings()).openapi()
 
     assert "HTTPValidationError" not in schema["components"]["schemas"]
-    assert set(schema["paths"]) == {"/api/health", "/api/users/me"}
+    assert set(schema["paths"]) == {
+        "/api/health",
+        "/api/users/me",
+        "/api/summaries",
+        "/api/summaries/{summary_id}",
+    }
+    # Nenhuma rota ficou com o 422 no formato do FastAPI.
+    assert "HTTPValidationError" not in json.dumps(schema["paths"])
 
 
 @pytest.mark.parametrize(("path", "status"), [("/banco", 503), ("/disco", 500)])
