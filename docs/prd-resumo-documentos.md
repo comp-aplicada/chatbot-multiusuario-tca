@@ -305,7 +305,7 @@ llm_calls                                           -- só inserção; uma linha
 | `LLM_MAX_RETRIES` | `2` | Mantido |
 | `LLM_TEMPERATURE` | `0.3` | Mais baixa que no chat, para o resumo ficar fiel ao texto |
 | `LLM_MAX_CONCURRENCY` | `8` | Chamadas simultâneas ao provedor, somando todos os usuários |
-| `SUMMARY_DIRECT_MAX_TOKENS` | `60000` | Acima disso (estimado), o resumo usa map-reduce. Confirmado na calibração de 30/11 (6.6.4, achado 34): com 60 mil, a pior chamada levou 18,7 s; com 120 mil, 36,7 s |
+| `SUMMARY_DIRECT_MAX_TOKENS` | `60000` | Acima disso (estimado), o resumo usa map-reduce. Confirmado na calibração de 30/11 (6.6.4, achado 37): com 60 mil, a pior chamada levou 18,7 s; com 120 mil, 36,7 s |
 | `SUMMARY_CHUNK_TOKENS` | `30000` | Tamanho de cada trecho no map-reduce |
 | `SUMMARY_DOC_MAX_TOKENS` | `240000` | Acima disso o documento não pode ser resumido (com os padrões: cerca de 720 mil caracteres, até 8 trechos) |
 | `SUMMARY_MULTI_MAX_DOCS` | `10` | Máximo de documentos num resumo consolidado |
@@ -318,7 +318,7 @@ Saem as variáveis do chat: `SESSION_TTL_MIN`, `SESSION_MAX`, `HISTORY_WINDOW`, 
 
 **Provedor:** desenvolvimento e produção usam a DeepInfra. O Groq gratuito sai: o limite de 8.000 tokens por minuto (achado 2) não comporta nem um PDF de 20 páginas. Os testes automáticos usam LLM falso e não gastam crédito. Cada integrante que precisar testar com o modelo real usa a chave da equipe; o Eduardo carrega US$ 10 de crédito na DeepInfra até 28/11 e confere o saldo no check-in diário.
 
-**Estimativa de tokens:** `tokens ≈ ceil(caracteres / 3)`, conservadora para português. A regra era ajustar o divisor se a estimativa errasse mais de 25% para menos contra o `usage.prompt_tokens` da DeepInfra em PDFs do corpus. Na medição de 30/11 (achado 34), os 4 PDFs do corpus deram de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais. O divisor 3 fica.
+**Estimativa de tokens:** `tokens ≈ ceil(caracteres / 3)`, conservadora para português. A regra era ajustar o divisor se a estimativa errasse mais de 25% para menos contra o `usage.prompt_tokens` da DeepInfra em PDFs do corpus. Na medição de 30/11 (achado 37), os 4 PDFs do corpus deram de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais. O divisor 3 fica.
 
 ### 6.2 Banco (`db/`) (dona: Maria Eduarda)
 
@@ -476,7 +476,7 @@ Orçamento de tempo do caso mais comum (documento de até `SUMMARY_DIRECT_MAX_TO
 
 Até **28/11**, o Eduardo mede na DeepInfra o tempo total de uma chamada com 15, 30, 60 e 120 mil tokens de entrada e 550 de saída, 3 vezes cada, e define `SUMMARY_DIRECT_MAX_TOKENS` como o maior valor cuja medição máxima fique abaixo de **22 s**. Se nenhum valor de 30 mil para cima passar, o padrão vira 30 mil e o `SUMMARY_CHUNK_TOKENS` cai para 15 mil. O resultado e a tabela entram em `docs/achados.md`.
 
-**Resultado (30/11, achados 33 e 34):** 60 mil passou, com a pior chamada em 18,7 s; 120 mil não passou (36,7 s). O `SUMMARY_DIRECT_MAX_TOKENS` fica em 60000 e o `SUMMARY_CHUNK_TOKENS` em 30000. Cada execução manda um texto diferente: com o mesmo texto, o cache de prefixo do provedor pula o prefill e esconde o tempo real.
+**Resultado (30/11, achados 36 e 37):** 60 mil passou, com a pior chamada em 18,7 s; 120 mil não passou (36,7 s). O `SUMMARY_DIRECT_MAX_TOKENS` fica em 60000 e o `SUMMARY_CHUNK_TOKENS` em 30000. Cada execução manda um texto diferente: com o mesmo texto, o cache de prefixo do provedor pula o prefill e esconde o tempo real.
 
 O consolidado é o caso mais apertado: um nível de resumos individuais em paralelo mais uma chamada consolidada. Para cumprir a métrica, a demo e o benchmark B4 usam documentos que já têm resumo individual, e o B5 mede o caso sem reaproveitamento (seção 11.6).
 

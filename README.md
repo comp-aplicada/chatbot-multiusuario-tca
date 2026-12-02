@@ -12,6 +12,52 @@ Chatbot multiusuário com LLM da Equipe B para a 2ª avaliação (apresentação
 | `scripts/` | Teste de concorrência e smoke test | Eduardo e Pedro |
 | `docs/` | Enunciado, PRD e planos | Todos |
 
+## Projeto final: stub da API
+
+O repositório está no meio da troca de projeto: o front em `frontend/` já é o
+**Resumo de Documentos**, e o backend em `backend/app/` ainda é o chatbot. O
+stub de `backend/stub/` é a ponte entre os dois (issue #57): ele responde o
+contrato da seção 7 da spec com estado em memória, para o front navegar por
+todas as telas antes de a API real existir.
+
+É temporário. As issues #59, #67 e #68 substituem estas rotas pelas de verdade,
+e aí a pasta `stub/` sai.
+
+```bash
+cd backend && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
+```
+
+```bash
+cd backend && .venv/bin/python -m uvicorn stub.main:app --port 8000 --no-access-log
+```
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+O front abre em `http://localhost:5040` e o Vite repassa `/api` para a porta
+8000. O Swagger fica em `http://localhost:8000/api/docs`.
+
+- Usuária de teste: `demo`, senha `demo12345`. O cadastro também funciona.
+- Já vem com 4 PDFs (um sem texto) e 4 resumos: prontos, com falha e consolidado.
+- Tudo fica na memória do processo: reiniciar o servidor volta aos dados de exemplo.
+- Um resumo passa por `pending`, `processing` e `done` em cerca de 6 segundos.
+  `STUB_PROCESSING_DELAY_S` e `STUB_COMPLETION_DELAY_S` mudam esses tempos.
+- PDF com `erro` no nome termina em `failed`; com `scan` no nome fica sem texto.
+- Como o stub não extrai o texto, cada página de um PDF enviado conta 1.800
+  caracteres. A `strategy` sai dos tokens estimados (`ceil(caracteres / 3)`),
+  como na API real: até 60 mil é `direct`, acima é `map_reduce`, e acima de
+  240 mil o resumo é recusado com `document_too_large_for_summary`.
+- POST, PUT, PATCH e DELETE exigem `Origin` conhecido (403 `forbidden_origin`).
+  Pelo navegador isso é automático; no `curl`, mande o cabeçalho:
+
+```bash
+curl -s -X POST http://localhost:8000/api/auth/login -H 'Origin: http://localhost:8000' -H 'Content-Type: application/json' -d '{"login":"demo","password":"demo12345"}' -c /tmp/tca-cookies.txt
+```
+
+Os testes do stub estão em `backend/tests/test_stub.py` e rodam com o resto:
+`cd backend && .venv/bin/python -m pytest`.
+
 ## API
 
 | Ambiente | Base URL | Swagger |
@@ -148,76 +194,97 @@ Uma pergunta que termina em erro não entra no histórico: o servidor grava a pe
 
 ## Backend: como rodar e testar
 
-A API fica em `backend/` e precisa do **Python 3.12**. Os comandos abaixo partem da raiz do repositório.
+A API do projeto final fica em `backend/` e precisa do **Python 3.12** e de um **Postgres 17**. O código do chatbot saiu da `main` e está preservado na tag `v1-chatbot`; as seções "API" e "Modelo LLM" deste README ainda descrevem o chatbot e são reescritas na #62. O contrato novo está na seção 7 da [spec](docs/prd-resumo-documentos.md).
+
+Os comandos abaixo partem da raiz do repositório.
 
 ### 1. Ambiente virtual e dependências
 
 ```bash
-cd backend
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
+uv venv --python 3.12 backend/.venv
 ```
 
-No Windows, a ativação é `.venv\Scripts\activate`. O `requirements-dev.txt` instala as dependências da API e as de teste; em produção basta o `requirements.txt`.
-
-### 2. Configuração
-
-O `.env` fica na **raiz do repositório** (é o mesmo arquivo que o Docker Compose usa) e nunca é versionado:
-
 ```bash
-cp ../.env.example ../.env
+uv pip install --python backend/.venv/bin/python -r backend/requirements-dev.txt
 ```
 
-Abra o `.env` e preencha `LLM_API_KEY` com a chave do provedor. As outras variáveis já vêm com os valores padrão da seção 7.1 do [PRD](docs/prd-chatbot-multiusuario.md).
+Sem o `uv`: `python3.12 -m venv backend/.venv` e `backend/.venv/bin/pip install -r backend/requirements-dev.txt`.
 
-Sem a chave, a API sobe mesmo assim: o health, as sessões e o Swagger funcionam, o log avisa `llm_api_key_missing` e toda pergunta responde 503 `llm_unavailable`.
+### 2. Postgres local
 
-### 3. Subir a API
+Um container só, com o banco de desenvolvimento (`app`) e o de testes (`app_test`), publicado só em `127.0.0.1:5433` para não brigar com um Postgres que já esteja na 5432:
 
 ```bash
-uvicorn app.main:app --reload --port 8000 --no-access-log
+docker run -d --name tca-postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app -p 127.0.0.1:5433:5432 postgres:17-alpine
+```
+
+```bash
+docker exec tca-postgres createdb -U app app_test
+```
+
+Nos dias seguintes, basta `docker start tca-postgres`.
+
+### 3. Configuração
+
+O `.env` fica na **raiz do repositório** (é o mesmo arquivo que o Docker Compose usa) e nunca é versionado. O `.env.example` traz os valores de produção, com o valor local de cada um numa linha `Local:` logo abaixo. Para rodar na máquina, os padrões do código já apontam para o container acima e para o front na 5040, então o `.env` local só precisa de `LLM_API_KEY` e `COOKIE_SECURE=false` (sem HTTPS, nem todo navegador aceita o cookie com `Secure`).
+
+### 4. Migrações
+
+O esquema do banco é criado pelo Alembic, a partir de `backend/`:
+
+```bash
+cd backend && .venv/bin/alembic upgrade head
+```
+
+Ao mudar `app/db/models.py`, gere uma migração nova, revise o arquivo gerado em `migrations/versions/` e rode o `upgrade` de novo. A migração inicial (`0001`) nunca é editada.
+
+```bash
+cd backend && .venv/bin/alembic revision --autogenerate -m "descricao curta"
+```
+
+### 5. Subir a API
+
+```bash
+cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
 - Swagger: <http://localhost:8000/api/docs>
-- Teste rápido: `curl http://localhost:8000/api/health` responde `{"status":"ok","active_sessions":0,"model":"..."}`
+- `curl http://localhost:8000/api/health` responde `{"status":"ok","database":"ok","model":"..."}`, ou 503 com `"database":"error"` se o Postgres estiver fora do ar.
+- `POST`, `PUT`, `PATCH` e `DELETE` em `/api/*` exigem `Origin` igual ao `APP_ORIGIN` (403 `forbidden_origin`). No `curl`, mande `-H "Origin: http://localhost:5040"`.
 
-O `--no-access-log` desliga o log de acesso do Uvicorn, que mostraria o ID completo de cada sessão na URL. O ID funciona como um token, então os logs da aplicação mostram só os 8 primeiros caracteres:
-
-```
-2026-11-26 14:00:00,120 INFO app.routes.sessions: session_created sess=3f2a9c1e persona=geral
-2026-11-26 14:00:07,954 INFO app.routes.sessions: message sess=3f2a9c1e status=200 latency_ms=1834 attempts=1
-2026-11-26 14:05:12,301 INFO app.routes.sessions: session_deleted sess=3f2a9c1e
-2026-11-26 14:36:00,008 INFO app.main: cleanup removed=2
-```
-
-### 4. Rodar os testes
+### 6. Rodar os testes
 
 ```bash
-pytest
+cd backend && .venv/bin/python -m pytest
 ```
 
-Os testes não usam a rede nem a chave: o provedor do LLM é simulado. Para ver o nome de cada caso, use `pytest -v`.
+Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padrão: o `app_test` do container acima). No começo, o esquema é recriado pela migração do Alembic, o que também testa a migração; antes de cada teste, as tabelas são esvaziadas com `TRUNCATE ... CASCADE`. Sem a variável definida e sem o container no ar, esses testes são pulados com o motivo; com ela definida (como no CI), banco fora do ar é falha. O LLM é sempre simulado: nenhum teste usa a rede ou a chave.
 
 | Arquivo | O que cobre |
 |---|---|
-| `tests/test_session_store.py` | IDs únicos, expiração por inatividade, limite de sessões e locks |
-| `tests/test_rotas.py` | Todos os códigos de sucesso e erro do contrato, formato de erro, logs e Swagger |
-| `tests/test_concorrencia.py` | 10 sessões em paralelo, ordem na mesma sessão, `DELETE` durante uma pergunta e timeout total |
-| `tests/test_config.py`, `test_schemas.py`, `test_errors.py` | Leitura do `.env`, modelos do contrato e mensagens de erro |
-| `tests/test_llm_client.py`, `test_personas.py` | Cliente do LLM (retry, timeout, limpeza do `<think>`) e prompts |
+| `tests/test_db.py` | Migração igual aos modelos, índices, restrições e cascatas da seção 5, commit e rollback do `get_db` |
+| `tests/test_auth.py` | `current_user` (cookie ausente, desconhecido ou expirado), token guardado só como SHA-256, flags do cookie |
+| `tests/test_origin.py` | Checagem de `Origin` e `Referer` contra CSRF |
+| `tests/test_health.py` | Health com o banco no ar e fora do ar |
+| `tests/test_errors.py`, `test_schemas.py`, `test_config.py` | Catálogo de erros (7.9 e 7.10), objetos do contrato (seção 7) e variáveis (6.1) |
+| `tests/test_llm_client.py`, `test_prompts.py`, `test_extract.py` | Cliente do LLM, prompts de resumo e extração de texto do PDF |
 
-O teste que prova o requisito multiusuário é o de concorrência:
+**Fixtures para as próximas rotas** (`tests/conftest.py`):
 
-```bash
-pytest tests/test_concorrencia.py -v
+- `client`: cliente anônimo, já com o `Origin` aceito;
+- `make_user(username, **campos)`: grava um usuário direto no banco;
+- `logged_client(user)`: cliente com o cookie de uma sessão criada direto no banco, sem passar pelo login;
+- `clock`: relógio da API, que o teste adianta com `clock.advance(hours=12)`;
+- `db`: sessão do SQLAlchemy para o teste conferir ou preparar dados.
+
+```python
+async def test_perfil(make_user, logged_client):
+    client = await logged_client(await make_user("maria"))
+
+    response = await client.get("/api/users/me")
+
+    assert response.json()["user"]["username"] == "maria"
 ```
-
-Com um LLM falso que demora 1 s, 10 sessões perguntam ao mesmo tempo e terminam em cerca de 1 s no total (em série seriam 10 s), cada uma com a resposta da própria pergunta.
-
-### Sessões, locks, TTL e por que 1 worker
-
-Cada conexão recebe um UUID v4 e um histórico só dela, guardados na memória do processo. Há dois níveis de lock: um lock global, segurado só durante leituras e escritas no dicionário de sessões (operações rápidas, sem esperar a rede), e um lock por sessão, segurado durante toda a pergunta. Assim, duas perguntas simultâneas na mesma sessão ficam em fila e o histórico mantém a ordem, enquanto sessões diferentes nunca se bloqueiam: enquanto uma espera o LLM, o asyncio atende as outras. Pergunta e resposta são gravadas juntas, então uma falha do LLM não deixa pergunta sem resposta no histórico. Uma sessão expira depois de `SESSION_TTL_MIN` minutos sem atividade (30 por padrão), e uma tarefa de fundo remove as expiradas a cada 60 s, pulando as que estão no meio de uma resposta; ao passar de `SESSION_MAX`, a de atividade mais antiga é removida. Como as sessões vivem na memória de um processo, o Uvicorn roda com **1 worker**: com mais de um, cada processo teria o próprio dicionário e o usuário cairia em um worker que não conhece a sessão dele. A concorrência vem do asyncio, não de vários processos. Para escalar horizontalmente, basta trocar o `SessionStore` por uma implementação com Redis, sem mexer nas rotas.
 
 ## Front-end: como rodar
 

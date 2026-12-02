@@ -1,6 +1,14 @@
-fastapi>=0.115
+# 0.121: primeira versão com Depends(..., scope="function"), que o get_db usa
+# para o commit acontecer antes da resposta (achado 32).
+fastapi>=0.121
 uvicorn[standard]>=0.30
 pydantic-settings>=2.4
+# Banco (spec, seção 3): Postgres pelo SQLAlchemy assíncrono, migrações no Alembic.
+sqlalchemy[asyncio]>=2.0.36,<3
+asyncpg>=0.30
+alembic>=1.14
+# Formulários multipart: cadastro com foto e upload de PDF.
+python-multipart>=0.0.9
 # openai 3.x usa httpx2, que o respx não intercepta nos testes; fica no 2.x.
 openai>=2.54,<3
 # Extração de texto dos PDFs, num subprocesso isolado (app/documents/extract.py).

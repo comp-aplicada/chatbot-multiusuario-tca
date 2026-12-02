@@ -1,94 +1,233 @@
-"""Fixtures dos testes das rotas: app real com um LLM falso no lugar do provedor."""
+"""Fixtures dos testes do backend (spec, seção 11.1).
+
+Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL`
+(padrão: o `app_test` do container do README, na porta 5433). No começo da
+sessão de testes, o esquema é recriado pela migração do Alembic, o que também
+testa a migração. Antes de cada teste, `TRUNCATE ... CASCADE` limpa as tabelas,
+então as rotas podem fazer commit normalmente.
+
+Sem `TEST_DATABASE_URL` definida e sem o container no ar, os testes que usam o
+banco são pulados com o motivo. Com a variável definida (como no CI), um banco
+fora do ar é erro.
+
+Fixtures principais:
+- `client`: cliente HTTP anônimo, já com o `Origin` aceito pela API;
+- `make_user(...)`: cria um usuário direto no banco;
+- `logged_client(user)`: cliente com o cookie de uma sessão criada direto no
+  banco, sem passar pelo login (#59);
+- `clock`: relógio da API, que o teste pode adiantar;
+- `db`: sessão do SQLAlchemy para o teste ler e gravar no banco.
+"""
 
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from typing import Any
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import Settings
+from app.db.models import Base, User
+from app.db.session import create_session_factory
 from app.main import create_app
-from app.routes.sessions import get_llm
+from app.security import COOKIE_NAME, create_auth_session
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_TEST_DATABASE_URL = "postgresql+asyncpg://app:app@127.0.0.1:5433/app_test"
+ORIGIN = "http://test"
 
 
 @dataclass
-class LLMCall:
-    persona: str
-    history: list[tuple[str, str]]  # (role, content) no momento da chamada
-    question: str
+class FakeClock:
+    """Relógio controlado pelo teste. Começa no instante real, para as datas
+    gravadas com `default` do banco e as do relógio ficarem próximas."""
+
+    now: datetime
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **kwargs: float) -> None:
+        self.now += timedelta(**kwargs)
 
 
-@dataclass
-class FakeLLM:
-    """Devolve "eco: <pergunta>" depois de `delay` segundos, ou levanta `error`."""
-
-    delay: float = 0.0
-    error: Exception | None = None
-    calls: list[LLMCall] = field(default_factory=list)
-
-    async def chat(self, persona: str, history: Any, question: str) -> str:
-        self.calls.append(
-            LLMCall(persona, [(m.role, m.content) for m in history], question)
-        )
-        if self.delay:
-            await asyncio.sleep(self.delay)
-        if self.error is not None:
-            raise self.error
-        return f"eco: {question}"
+def make_settings(**overrides) -> Settings:
+    values = {
+        "database_url": os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL),
+        "app_origin": ORIGIN,
+        "llm_api_key": "chave-de-teste",
+    }
+    return Settings(_env_file=None, **{**values, **overrides})
 
 
-def make_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, **{"llm_api_key": "chave-de-teste", **overrides})
+# Banco de teste
 
 
-@dataclass
-class Running:
-    client: httpx.AsyncClient
-    app: FastAPI
-    llm: FakeLLM
-
-    async def create_session(self, persona: str | None = None) -> str:
-        body = {"persona": persona} if persona else None
-        response = await self.client.post("/api/sessions", json=body)
-        assert response.status_code == 201
-        return response.json()["session_id"]
-
-    async def ask(self, session_id: str, content: str) -> httpx.Response:
-        return await self.client.post(
-            f"/api/sessions/{session_id}/messages", json={"content": content}
-        )
-
-    async def history(self, session_id: str) -> list[dict[str, str]]:
-        response = await self.client.get(f"/api/sessions/{session_id}")
-        assert response.status_code == 200
-        return response.json()["messages"]
+def _in_thread(function: Callable[[], object]) -> object:
+    """Roda fora do event loop do pytest-asyncio (o Alembic usa asyncio.run)."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(function).result()
 
 
-@asynccontextmanager
-async def running_app(
-    llm: FakeLLM | None = None,
-    *,
-    cleanup_interval_s: float = 60,
-    override_llm: bool = True,
-    **settings: Any,
-) -> AsyncIterator[Running]:
-    """Sobe o app com lifespan (store, LLMClient e tarefa de limpeza)."""
-    llm = llm or FakeLLM()
-    app = create_app(make_settings(**settings), cleanup_interval_s=cleanup_interval_s)
-    if override_llm:
-        app.dependency_overrides[get_llm] = lambda: llm
-    async with app.router.lifespan_context(app):
-        # raise_app_exceptions=False: o 500 chega como resposta, como no servidor real.
-        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield Running(client=c, app=app, llm=llm)
+async def _can_connect(url: str) -> bool:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+    finally:
+        await engine.dispose()
+
+
+async def _reset_schema(url: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("DROP SCHEMA public CASCADE"))
+            await connection.execute(text("CREATE SCHEMA public"))
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def database_url() -> str:
+    """URL do banco de teste, com o esquema recriado pela migração."""
+    explicit = "TEST_DATABASE_URL" in os.environ
+    url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    if not _in_thread(lambda: asyncio.run(_can_connect(url))):
+        message = f"Postgres de teste fora do ar em {url.split('@')[-1]}"
+        if explicit:
+            pytest.fail(message)
+        pytest.skip(f"{message} (veja 'Rodar os testes' no README)")
+
+    _in_thread(lambda: asyncio.run(_reset_schema(url)))
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.attributes["database_url"] = url
+    config.attributes["configure_logger"] = False
+    _in_thread(lambda: command.upgrade(config, "head"))
+    return url
 
 
 @pytest.fixture
-async def api() -> AsyncIterator[Running]:
-    async with running_app() as running:
-        yield running
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    # NullPool: cada teste tem o próprio event loop, e uma conexão do asyncpg
+    # não pode passar de um loop para outro.
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    async with engine.begin() as connection:
+        await connection.execute(text(f"TRUNCATE {tables} CASCADE"))
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def db(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    async with create_session_factory(engine)() as session:
+        yield session
+
+
+# Aplicação
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock(datetime.now(timezone.utc).replace(microsecond=0))
+
+
+@pytest.fixture
+def settings(tmp_path: Path, database_url: str) -> Settings:
+    upload_dir = tmp_path / "data"
+    upload_dir.mkdir()
+    return make_settings(database_url=database_url, upload_dir=upload_dir)
+
+
+@pytest.fixture
+async def app(
+    settings: Settings, engine: AsyncEngine, clock: FakeClock
+) -> AsyncIterator[FastAPI]:
+    app = create_app(settings, engine=engine, clock=clock)
+    async with app.router.lifespan_context(app):
+        yield app
+
+
+def http_client(app: FastAPI, **kwargs) -> httpx.AsyncClient:
+    # raise_app_exceptions=False: o 500 chega como resposta, como no servidor real.
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    headers = {"Origin": ORIGIN, **kwargs.pop("headers", {})}
+    return httpx.AsyncClient(
+        transport=transport, base_url=ORIGIN, headers=headers, **kwargs
+    )
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with http_client(app) as client:
+        yield client
+
+
+MakeUser = Callable[..., Awaitable[User]]
+
+
+@pytest.fixture
+def make_user(db: AsyncSession) -> MakeUser:
+    """Cria e grava um usuário. O hash é fictício: o Argon2id entra na #59."""
+    counter = 0
+
+    async def make(username: str | None = None, **fields) -> User:
+        nonlocal counter
+        counter += 1
+        username = username or f"usuario{counter}"
+        user = User(
+            full_name=fields.pop("full_name", f"Usuário de Teste {counter}"),
+            username=username,
+            email=fields.pop("email", f"{username}@example.com"),
+            password_hash=fields.pop("password_hash", "hash-de-teste"),
+            **fields,
+        )
+        db.add(user)
+        await db.commit()
+        return user
+
+    return make
+
+
+LoggedClient = Callable[[User], Awaitable[httpx.AsyncClient]]
+
+
+@pytest.fixture
+async def logged_client(
+    app: FastAPI, db: AsyncSession, settings: Settings, clock: FakeClock
+) -> AsyncIterator[LoggedClient]:
+    """Fábrica de clientes logados: `await logged_client(user)`.
+
+    Cria a sessão de login direto no banco, com o relógio da API, e devolve um
+    cliente com o cookie `tca_session` e o `Origin` aceito.
+    """
+    clients: list[httpx.AsyncClient] = []
+
+    async def make(user: User) -> httpx.AsyncClient:
+        token = await create_auth_session(db, user.id, settings, clock())
+        await db.commit()
+        client = http_client(app, cookies={COOKIE_NAME: token})
+        clients.append(client)
+        return client
+
+    try:
+        yield make
+    finally:
+        for client in clients:
+            await client.aclose()

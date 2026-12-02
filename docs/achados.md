@@ -238,8 +238,11 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 29 | Contar o separador entre páginas dava 9 trechos, não 8 | O maior documento aceito faria uma chamada a mais | O tamanho do trecho conta só o texto das páginas |
 | 30 | O stub decide a `strategy` pelas páginas | Telas e testes contra o stub veem `strategy` e tokens que a API real não dá | Registrado no PR do benchmark; o script segue a spec |
 | 31 | A normalização da spec deixava linhas "em branco" com espaços | `" \n \n \n"` não virava `\n\n` | O extrator tira os espaços colados nas quebras; o benchmark usa a mesma função |
-| 33 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
-| 34 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
+| 32 | O commit depois do `yield` do `get_db` rodava com a resposta já pronta | Um commit que falhasse devolveria 200 de uma gravação que não aconteceu | `Depends(get_db, scope="function")`, do FastAPI 0.121; há teste |
+| 33 | Com o banco fora do ar, o asyncpg levanta o `OSError` do socket sem embrulho, e o Starlette repassa ao Uvicorn | Cada requisição imprimia um traceback inteiro, e um 503 exigia reconhecer `OSError` | `OSError` vira 503 só se saiu de dentro do driver; o handler roda antes do Starlette repassar |
+| 34 | O `compare_metadata` do Alembic não compara restrições `CHECK` | Tirar um `CHECK` do modelo não quebrava o teste "migração igual aos modelos" | Teste próprio que compara os `CHECK` do banco com os dos modelos |
+| 36 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
+| 37 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -323,7 +326,31 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que fizemos:** o extrator também tira os espaços colados numa quebra de linha antes de colapsar as quebras, e troca `\r` por `\n` antes de remover os caracteres de controle, para não colar palavras (PR #104). O benchmark usa a mesma normalização, para a estimativa local bater com o `text_chars` da API (PR #103).
 - **Para explicar:** o `\n\n` separa parágrafos e é o ponto de corte de uma página grande no map-reduce. Se a normalização deixar esses espaços, o corte por parágrafo não acha os parágrafos.
 
-### 33. O cache de prefixo da DeepInfra escondia o prefill na calibração (30/11)
+
+### 32. O commit depois do `yield` do `get_db` rodava com a resposta já pronta (30/11)
+
+- **O que aconteceu:** a spec (6.2) pede `get_db` com commit no fim da rota e rollback em exceção. O jeito óbvio é uma dependência com `yield` que faz o commit depois dele. Num teste com o FastAPI 0.162, um erro levantado depois do `yield` não mudou a resposta: o cliente recebeu **200** e o erro só apareceu no servidor.
+- **Causa:** no escopo padrão, o FastAPI roda o código depois do `yield` quando a resposta já foi montada. Um commit que falha ali (username repetido, banco caindo no meio) vira uma gravação perdida com resposta de sucesso.
+- **O que fizemos:** `DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]`. No escopo da função, o código depois do `yield` roda antes de a resposta sair, e a falha vira 500. O `scope` existe a partir do FastAPI 0.121, que virou o mínimo do `requirements.txt`. O teste `test_falha_no_commit_vira_erro_e_nao_200` grava um username repetido e confere o 500; com o `Depends` padrão, ele falha (PR da #58).
+- **Para explicar:** "a rota terminou" não é "os dados foram gravados". A resposta de sucesso só pode sair depois do commit.
+
+### 33. Com o banco fora do ar, o erro chega cru e enche o log (30/11)
+
+- **O que aconteceu:** a spec (7.9) pede 503 `service_unavailable` com o banco fora do ar. Parando o container do Postgres com a API no ar, duas coisas apareceram:
+  - o asyncpg levanta o erro do socket direto, sem embrulho do SQLAlchemy: `ConnectionRefusedError` com `127.0.0.1`, e um `OSError` genérico com `localhost`, que resolve para IPv4 e IPv6 e junta os dois erros;
+  - o handler de `Exception` respondia 503, mas o Starlette repassava a exceção ao Uvicorn, que imprimia um traceback inteiro a cada requisição.
+- **O que fizemos:**
+  - um `OSError` só vira 503 se o traceback passa pelo asyncpg ou pelo SQLAlchemy; um disco cheio no upload continua sendo 500;
+  - o mesmo handler foi registrado para `OSError` e para as exceções de banco do SQLAlchemy. Ele passa a rodar no `ExceptionMiddleware`, que não repassa a exceção. O log fica só com `database_unavailable ... error=ConnectionRefusedError`.
+  - Com o container parado, o health respondeu 503 com `"database": "error"` e as rotas 503 `service_unavailable`, sem traceback. Com o container de volta, a API voltou sozinha, sem reiniciar (`pool_pre_ping`).
+- **Para explicar:** um erro esperado (banco fora do ar) precisa de uma linha clara no log, não de um traceback por requisição, que esconde o problema real no meio do ruído.
+
+### 34. O Alembic não compara restrições `CHECK` (30/11)
+
+- **O que aconteceu:** o teste "migração igual aos modelos" usa o `compare_metadata` do Alembic, o mesmo do `--autogenerate`. Apagando o `CHECK (username = lower(username))` do modelo, o teste continuou passando: o Alembic não detecta `CHECK` adicionado ou removido.
+- **O que fizemos:** um teste à parte lê os `CHECK` do banco migrado e compara com os do `models.py`.
+- **Para explicar:** o `--autogenerate` é um rascunho. Toda migração gerada precisa ser lida antes do commit.
+### 36. O cache de prefixo da DeepInfra escondia o prefill na calibração (30/11)
 
 - **O que aconteceu:** a primeira rodada do `scripts/calibrar_llm.py` mandou o mesmo texto nas 3 execuções de cada tamanho. Só a 1ª pagou o prefill inteiro; nas outras, o provedor reaproveitou o prefixo já processado:
 
@@ -336,7 +363,7 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **O que fizemos:** cada execução começa num ponto sorteado do texto de origem (`offset` gravado no JSON). Com isso, as 3 execuções ficaram parecidas: o 1º token de 120 mil veio em 13,8, 14,2 e 15,3 s. O script também passou a extrair os PDFs com a mesma normalização do extrator, e o número de caracteres bate com o `text_chars` do `FONTES.md`.
 - **Para explicar:** o cache de prefixo é bom para o chat (o histórico se repete a cada mensagem), mas atrapalha um benchmark que repete a mesma entrada. O tempo de um resumo real é o da chamada sem cache.
 
-### 34. Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s (30/11)
+### 37. Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s (30/11)
 
 - **Medição** (`Qwen/Qwen3.8-27B`, 550 tokens de saída, 3 execuções por tamanho, cada uma com texto diferente; dados em `docs/calibracao-dados.json`):
 
