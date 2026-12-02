@@ -10,6 +10,7 @@ import hashlib
 import stat
 import sys
 import textwrap
+import time
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -17,10 +18,11 @@ from uuid import UUID, uuid4
 import pymupdf
 import pytest
 from sqlalchemy import select
+from sqlalchemy import text as sql
 
 from app.db.models import Document, DocumentText, Summary, SummarySource
 from app.documents.extraction import ExtractedText, ExtractLimits, PdfExtractor
-from app.documents.routes import escape_like
+from app.documents.routes import escape_like, save_upload_or_discard
 from app.documents.storage import DocumentStorage, sanitize_name
 
 LOREM = (
@@ -367,7 +369,8 @@ async def test_upload_sem_login_responde_401(client):
         ("../", "documento.pdf"),
         ("", "documento.pdf"),
         (None, "documento.pdf"),
-        ("a" * 300 + ".pdf", "a" * 255),
+        ("a" * 300 + ".pdf", "a" * 251 + ".pdf"),
+        ("b" * 300, "b" * 255),
     ],
 )
 def test_sanitize_name(raw, expected):
@@ -624,3 +627,93 @@ async def test_logs_de_documento_usam_ids_curtos(api, user, caplog):
     )
     assert str(user.id) not in caplog.text
     assert body["id"] not in caplog.text
+
+
+# --- pontos da revisão ----------------------------------------------------
+
+
+async def test_extracao_nao_segura_transacao_aberta(api, app, tmp_path, db):
+    """Durante a fila e a extração, o upload não fica "idle in transaction":
+    outra sessão consegue até travar a tabela de documentos."""
+    app.state.pdf_extractor = fake_extractor(tmp_path, "time.sleep(1.5)\nsys.exit(1)\n")
+    task = asyncio.create_task(upload(api, pdf_bytes([LOREM])))
+    await asyncio.sleep(0.7)
+
+    async with db.begin():
+        await db.execute(sql("LOCK TABLE documents IN ACCESS EXCLUSIVE MODE NOWAIT"))
+
+    assert (await task).status_code == 422
+
+
+async def test_busca_com_nul_responde_422(api):
+    response = await api.get("/api/documents", params={"q": "a\x00b"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+async def test_busca_com_barra_invertida_e_literal(api):
+    for name in ["a\\b.pdf", "ab.pdf"]:
+        assert (await upload(api, pdf_bytes([LOREM]), name=name)).status_code == 201
+
+    response = await api.get("/api/documents", params={"q": "a\\b"})
+
+    # A barra no nome é separador de caminho ("a\\b.pdf" vira "b.pdf"), e
+    # na busca é literal: sem o escape, "a\\b" viraria "ab" no LIKE.
+    assert response.json()["items"] == []
+
+
+async def test_pdf_com_nome_longo_e_aceito_com_a_extensao(api):
+    response = await upload(api, pdf_bytes([LOREM]), name="a" * 260 + ".pdf")
+
+    assert response.status_code == 201
+    name = response.json()["document"]["name"]
+    assert len(name) == 255 and name.endswith(".pdf")
+
+
+async def test_cota_no_limite_exato_e_aceita(api, app):
+    first, second = pdf_bytes([LOREM]), pdf_bytes([LOREM + "outro"])
+    set_settings(app, user_quota_bytes=len(first) + len(second))
+    assert (await upload(api, first)).status_code == 201
+
+    assert (await upload(api, second)).status_code == 201
+
+
+async def test_exclusao_com_erro_ao_apagar_arquivo_responde_204_e_loga(
+    api, db, storage, monkeypatch, caplog
+):
+    body = (await upload(api, pdf_bytes([LOREM]))).json()["document"]
+
+    def denied(self, missing_ok=False):
+        raise PermissionError("sem permissão")
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    response = await api.delete(f"/api/documents/{body['id']}")
+
+    assert response.status_code == 204
+    assert "document_file_orphan" in caplog.text
+    assert "error=PermissionError" in caplog.text
+
+
+async def test_cancelar_a_copia_nao_deixa_temporario(tmp_path):
+    storage = DocumentStorage(tmp_path)
+    storage.prepare()
+
+    class SlowSource:
+        def __init__(self):
+            self.chunks = 4
+
+        def read(self, size):
+            if not self.chunks:
+                return b""
+            self.chunks -= 1
+            time.sleep(0.1)
+            return b"%PDF-" + b"0" * 100
+
+    task = asyncio.create_task(save_upload_or_discard(storage, SlowSource(), 10_000))
+    await asyncio.sleep(0.15)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert list(storage.tmp_dir.iterdir()) == []
