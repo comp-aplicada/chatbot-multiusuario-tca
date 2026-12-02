@@ -1,136 +1,121 @@
-"""Configurações lidas do .env (PRD, seção 7.1)."""
+"""Configurações lidas do .env (spec, seção 6.1)."""
+
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
 
-LLM_VARS = [
-    "LLM_BASE_URL",
-    "LLM_API_KEY",
-    "LLM_MODEL",
-    "LLM_EXTRA_BODY",
-    "LLM_TIMEOUT_S",
-    "LLM_TOTAL_TIMEOUT_S",
-    "LLM_MAX_RETRIES",
-    "LLM_MAX_TOKENS",
-    "LLM_TEMPERATURE",
-    "SESSION_TTL_MIN",
-    "SESSION_MAX",
-    "HISTORY_WINDOW",
-    "MESSAGE_MAX_CHARS",
+# Tabela 6.1 da spec, menos POSTGRES_PASSWORD (lida pelo container do banco).
+SPEC_6_1 = {
+    "database_url": "postgresql+asyncpg://app:app@127.0.0.1:5433/app",
+    "app_origin": "http://localhost:5040",
+    "cookie_secure": True,
+    "auth_session_ttl_h": 12,
+    "login_max_failures": 5,
+    "login_lockout_min": 15,
+    "upload_dir": Path("/data"),
+    "upload_max_bytes": 52_428_800,
+    "user_quota_bytes": 524_288_000,
+    "avatar_max_bytes": 2_097_152,
+    "pdf_extract_timeout_s": 60,
+    "pdf_extract_memory_mb": 1024,
+    "pdf_min_text_chars": 100,
+    "pdf_extract_max_concurrency": 2,
+    "pdf_extract_queue_timeout_s": 30,
+    "pdf_text_max_chars": 1_000_000,
+    "llm_base_url": "https://api.deepinfra.com/v1/openai",
+    "llm_api_key": "",
+    "llm_model": "Qwen/Qwen3.8-27B",
+    "llm_extra_body": {"reasoning_effort": "none"},
+    "llm_timeout_s": 60,
+    "llm_max_retries": 2,
+    "llm_temperature": 0.3,
+    "llm_max_concurrency": 8,
+    "summary_direct_max_tokens": 60_000,
+    "summary_chunk_tokens": 30_000,
+    "summary_doc_max_tokens": 240_000,
+    "summary_multi_max_docs": 10,
+    "summary_job_timeout_s": 180,
+    "summary_max_active_per_user": 3,
+    "summary_daily_limit": 50,
+    "llm_daily_token_budget": 5_000_000,
+}
+
+# Variáveis do chat que saíram (6.1, último parágrafo).
+REMOVED = [
+    "session_ttl_min",
+    "session_max",
+    "history_window",
+    "message_max_chars",
+    "llm_total_timeout_s",
+    "llm_max_tokens",
 ]
 
 
 @pytest.fixture(autouse=True)
 def ambiente_limpo(monkeypatch):
-    for name in LLM_VARS:
-        monkeypatch.delenv(name, raising=False)
+    for name in [*SPEC_6_1, *REMOVED]:
+        monkeypatch.delenv(name.upper(), raising=False)
 
 
-def test_valores_padrao_sao_os_da_tabela_do_prd():
+def test_padroes_sao_os_da_tabela_6_1():
     settings = Settings(_env_file=None)
 
-    assert settings.llm_base_url == "https://api.groq.com/openai/v1"
-    assert settings.llm_api_key == ""
-    assert settings.llm_model == "qwen/qwen3.8-27b"
-    assert settings.llm_extra_body == {"reasoning_effort": "none"}
-    assert settings.llm_timeout_s == 20
-    assert settings.llm_total_timeout_s == 60
-    assert settings.llm_max_retries == 2
-    assert settings.llm_max_tokens == 1024
-    assert settings.llm_temperature == 0.7
-    assert settings.session_ttl_min == 30
-    assert settings.session_max == 1000
-    assert settings.history_window == 20
-    assert settings.message_max_chars == 2000
+    assert settings.model_dump() == SPEC_6_1
 
 
-def test_variaveis_de_ambiente_sobrescrevem_o_padrao(monkeypatch):
-    monkeypatch.setenv("LLM_MODEL", "Qwen/Qwen3.8-27B")
-    monkeypatch.setenv("SESSION_TTL_MIN", "1")
-    monkeypatch.setenv("LLM_TEMPERATURE", "0.2")
-
-    settings = Settings(_env_file=None)
-
-    assert settings.llm_model == "Qwen/Qwen3.8-27B"
-    assert settings.session_ttl_min == 1
-    assert settings.llm_temperature == 0.2
+@pytest.mark.parametrize("name", REMOVED)
+def test_variaveis_do_chat_sairam(name):
+    assert name not in Settings.model_fields
 
 
-def test_llm_extra_body_e_lido_como_json(monkeypatch):
-    monkeypatch.setenv("LLM_EXTRA_BODY", '{"reasoning_effort":"low","top_k":20}')
-
-    settings = Settings(_env_file=None)
-
-    assert settings.llm_extra_body == {"reasoning_effort": "low", "top_k": 20}
-
-
-def test_llm_extra_body_vazio_desliga_o_parametro_extra(monkeypatch):
+def test_ambiente_tem_prioridade(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app:x@db:5432/app")
+    monkeypatch.setenv("APP_ORIGIN", "https://fundos.dev.br")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("LLM_EXTRA_BODY", "{}")
+    monkeypatch.setenv("SUMMARY_DIRECT_MAX_TOKENS", "30000")
 
-    assert Settings(_env_file=None).llm_extra_body == {}
+    settings = Settings(_env_file=None)
 
-
-def test_cada_settings_tem_o_proprio_extra_body():
-    a, b = Settings(_env_file=None), Settings(_env_file=None)
-
-    a.llm_extra_body["outro"] = 1
-
-    assert b.llm_extra_body == {"reasoning_effort": "none"}
-
-
-def test_llm_extra_body_que_nao_e_json_e_recusado(monkeypatch):
-    monkeypatch.setenv("LLM_EXTRA_BODY", "reasoning_effort=none")
-
-    with pytest.raises(Exception) as excinfo:
-        Settings(_env_file=None)
-
-    assert "llm_extra_body" in str(excinfo.value).lower()
+    assert settings.database_url == "postgresql+asyncpg://app:x@db:5432/app"
+    assert settings.app_origin == "https://fundos.dev.br"
+    assert settings.cookie_secure is False
+    assert settings.llm_extra_body == {}
+    assert settings.summary_direct_max_tokens == 30_000
 
 
-def test_le_o_arquivo_env_no_formato_do_env_example(tmp_path):
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "# Comentário\n"
-        "LLM_BASE_URL=https://api.deepinfra.com/v1/openai\n"
-        "LLM_API_KEY=chave-de-teste\n"
-        "LLM_MODEL=Qwen/Qwen3.8-27B\n"
-        'LLM_EXTRA_BODY={"reasoning_effort":"none"}\n'
-        "SESSION_MAX=5\n",
-        encoding="utf-8",
-    )
+def test_le_o_arquivo_env(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("LLM_API_KEY=chave-do-arquivo\nAUTH_SESSION_TTL_H=2\n", encoding="utf-8")
 
-    settings = Settings(_env_file=env_file)
+    settings = Settings(_env_file=env)
 
-    assert settings.llm_base_url == "https://api.deepinfra.com/v1/openai"
-    assert settings.llm_api_key == "chave-de-teste"
-    assert settings.llm_model == "Qwen/Qwen3.8-27B"
-    assert settings.llm_extra_body == {"reasoning_effort": "none"}
-    assert settings.session_max == 5
-    assert settings.history_window == 20
+    assert settings.llm_api_key == "chave-do-arquivo"
+    assert settings.auth_session_ttl_s == 7200
 
 
-def test_variavel_desconhecida_no_env_e_ignorada(tmp_path):
-    env_file = tmp_path / ".env"
-    env_file.write_text("OUTRA_COISA=1\n", encoding="utf-8")
+def test_variaveis_desconhecidas_sao_ignoradas(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("POSTGRES_PASSWORD=secreta\nSESSION_TTL_MIN=30\n", encoding="utf-8")
 
-    assert Settings(_env_file=env_file).session_max == 1000
+    Settings(_env_file=env)  # não levanta
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("SESSION_MAX", "0"),
-        ("SESSION_TTL_MIN", "0"),
-        ("MESSAGE_MAX_CHARS", "0"),
-        ("LLM_TIMEOUT_S", "0"),
-        ("LLM_TOTAL_TIMEOUT_S", "-1"),
+        ("AUTH_SESSION_TTL_H", "0"),
+        ("UPLOAD_MAX_BYTES", "-1"),
         ("LLM_MAX_RETRIES", "-1"),
-        ("HISTORY_WINDOW", "-1"),
+        ("LLM_MAX_CONCURRENCY", "0"),
+        ("SUMMARY_MULTI_MAX_DOCS", "1"),
+        ("LLM_TEMPERATURE", "-0.1"),
     ],
 )
-def test_valores_sem_sentido_sao_recusados(monkeypatch, name, value):
+def test_valores_invalidos_sao_recusados(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ValidationError):
