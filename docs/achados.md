@@ -244,6 +244,8 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 35 | "Fecha #N" no PR não fecha a issue | 0 dos 20 PRs mergeados com "Fecha #" fecharam a issue; o único fechamento automático veio de um "Closes #" | O template de PR passa a usar `Closes #`; as issues abertas foram fechadas à mão |
 | 36 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
 | 37 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
+| 38 | O Pillow só avisa, sem recusar, imagens entre 1x e 2x o `MAX_IMAGE_PIXELS` | Uma foto de 25 a 50 milhões de pixels passaria pelo limite da spec | O aviso vira erro, e a API confere largura × altura antes de decodificar |
+| 39 | O `email-validator` recusa domínios reservados, como `.local` | O `demo@tca.local` do stub e da simulação do front não se cadastra na API real | Testes e benchmark usam `example.com`; o stub segue como está |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -403,6 +405,18 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
   - Um PDF com 60 mil tokens estimados tem, na prática, de 43 mil a 50 mil tokens reais, e fica mais rápido que os 18,7 s medidos.
   - O lado ruim é que o map-reduce entra antes do necessário: a EBIA tem 45 mil tokens estimados e 32 mil reais.
   - Subir o limite exigiria medir de novo, e o benchmark de 06/12 (#70) mede o caso real.
+
+### 38. O Pillow só avisa, sem recusar, imagens um pouco acima do limite (01/12)
+
+- **O que aconteceu:** a spec (6.4) limita a foto a 25 milhões de pixels com `Image.MAX_IMAGE_PIXELS = 25_000_000`. Mas o Pillow só levanta `DecompressionBombError` acima do **dobro** desse valor; entre 1x e 2x, ele emite um `DecompressionBombWarning` e abre a imagem normalmente. Um PNG de 5001 × 5000 (25 milhões de pixels e 5 mil, poucos KB no disco) passaria.
+- **O que fizemos:** em `users/avatar.py`, o aviso vira erro (`warnings.simplefilter("error", ...)`), e a API confere largura × altura antes de decodificar. As duas barreiras respondem 415 `unsupported_image`, e há teste com 5001 × 5000 e com 7000 × 7000 (PR da #59).
+- **Para explicar:** o nome da configuração sugere um limite, mas o comportamento padrão é outro. Vale ler a documentação de toda proteção que a gente liga.
+
+### 39. O `email-validator` recusa domínios reservados (01/12)
+
+- **O que aconteceu:** a spec (7.2) valida o email com o `email-validator`. Ele recusa domínios de uso especial (`.local`, `.test`, `localhost`) e domínios sem ponto. O `demo@tca.local` da usuária de demonstração do stub e da simulação do front não se cadastra na API real.
+- **O que fizemos:** a API valida sem consultar DNS (`check_deliverability=False`), para não depender de rede num cadastro. Os testes e o benchmark usam `example.com`, que é aceito. O stub continua com o `demo@tca.local`, porque ele não passa pela API real.
+- **Para explicar:** dados de exemplo também precisam seguir as regras de produção, senão a demonstração quebra no dia.
 
 ---
 

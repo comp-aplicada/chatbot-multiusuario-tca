@@ -261,14 +261,17 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
     assert "HTTPValidationError" not in schema["components"]["schemas"]
     assert set(schema["paths"]) == {
         "/api/health",
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/logout",
         "/api/users/me",
         "/api/documents",
         "/api/documents/{document_id}",
         "/api/documents/{document_id}/file",
     }
+
     # Nenhuma rota ficou com o 422 no formato do FastAPI.
     assert "HTTPValidationError" not in json.dumps(schema["paths"])
-
 
 @pytest.mark.parametrize(("path", "status"), [("/banco", 503), ("/disco", 500)])
 async def test_erro_de_banco_ou_disco_nao_chega_ao_servidor(path, status):
