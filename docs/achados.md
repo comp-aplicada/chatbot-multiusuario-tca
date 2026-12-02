@@ -357,6 +357,7 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 - **Causa:** o GitHub só reconhece as palavras-chave em inglês: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` e `resolved`, seguidas de `#N`. "Fecha" não está na lista. O template de PR da equipe (`.github/pull_request_template.md`) trazia "Fecha #", então todo PR herdou o problema.
 - **Números:** desde 14/11, 20 PRs mergeados usaram "Fecha #", e nenhum fechou a issue sozinho. As do chatbot e as do front foram fechadas à mão (as 8 do front em 77 s, em 28/11). O único fechamento automático do repositório foi a issue #4, pelo #35, que usava "Closes #4".
 - **O que fizemos:** o template passa a trazer `Closes #`. A palavra-chave fica em inglês, porque só assim o GitHub reconhece. A #64 e a #65 foram fechadas à mão, com um comentário apontando o PR. A #56 fecha pelo #106, que já usa `Closes`.
+- **Confirmação (01/12):** o #101, o #102 e o #106 foram os primeiros PRs da equipe com `Closes #`, e no merge a #66, a #63 e a #56 fecharam sozinhas.
 - **Para explicar:** no board, a issue de um PR mergeado parecia trabalho pendente. Quem olhava o progresso pelas issues via a equipe mais atrasada do que estava.
 
 ### 36. O cache de prefixo da DeepInfra escondia o prefill na calibração (30/11)
