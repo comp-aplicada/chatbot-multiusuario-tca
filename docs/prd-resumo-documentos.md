@@ -1026,6 +1026,6 @@ Os critérios de aceite do enunciado e como cada um é verificado estão na seç
 |---|---|---|
 | Quem da equipe é o responsável pela submissão da tarefa | Equipe, na call de 27/11 | **Decidida:** o Pedro responde a tarefa no SIGAA (#87) |
 | Região da AWS (a mesma da EC2 atual) | Pedro | Aberta; confirmar antes de criar a VPC (#72) |
-| Valor final de `SUMMARY_DIRECT_MAX_TOKENS` | Eduardo | **Decidida:** fica em 60000. Na calibração de 30/11 na DeepInfra (6.6.4, #63), a pior chamada levou 18,7 s com 60 mil tokens e 36,7 s com 120 mil (achado 34, no #102) |
-| Divisor da estimativa de tokens | Eduardo | **Decidida:** fica em 3. Nos 4 PDFs do corpus, a DeepInfra contou de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais (achados 27 e 34) |
+| Valor final de `SUMMARY_DIRECT_MAX_TOKENS` | Eduardo | **Decidida:** fica em 60000. Na calibração de 30/11 na DeepInfra (6.6.4, #63), a pior chamada levou 18,7 s com 60 mil tokens e 36,7 s com 120 mil (achado 37, no #102) |
+| Divisor da estimativa de tokens | Eduardo | **Decidida:** fica em 3. Nos 4 PDFs do corpus, a DeepInfra contou de 3,6 a 4,2 caracteres por token, e a estimativa errou de 20% a 39% para mais (achados 27 e 37) |
 | t3.small basta ou sobe para t3.medium | Pedro | Aberta; decide em 05/12, com o `docker stats` do benchmark (#70) |
