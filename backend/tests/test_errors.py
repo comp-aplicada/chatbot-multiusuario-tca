@@ -1,5 +1,6 @@
 """Formato de erro e catálogo de códigos (spec, seções 7.8 a 7.10)."""
 
+import json
 import logging
 
 import httpx
@@ -266,8 +267,13 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
         "/api/users/me",
         "/api/users/me/password",
         "/api/users/me/avatar",
+        "/api/documents",
+        "/api/documents/{document_id}",
+        "/api/documents/{document_id}/file",
     }
 
+    # Nenhuma rota ficou com o 422 no formato do FastAPI.
+    assert "HTTPValidationError" not in json.dumps(schema["paths"])
 
 @pytest.mark.parametrize(("path", "status"), [("/banco", 503), ("/disco", 500)])
 async def test_erro_de_banco_ou_disco_nao_chega_ao_servidor(path, status):
