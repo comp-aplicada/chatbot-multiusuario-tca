@@ -1,0 +1,201 @@
+{
+  "model": "Qwen/Qwen3.8-27B",
+  "base_url": "https://api.deepinfra.com/v1/openai",
+  "measured_at": "2026-11-30T12:04:23-0300",
+  "summary": {
+    "chosen_direct_max_tokens": 60000,
+    "overhead_tokens": 95
+  },
+  "measures": [
+    {
+      "size": 15000,
+      "run": 1,
+      "chars": 44994,
+      "estimated_tokens": 14998,
+      "prompt_tokens": 13873,
+      "completion_tokens": 550,
+      "ttft_s": 1.3351958749990445,
+      "total_s": 9.817178707999119,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 183146
+    },
+    {
+      "size": 15000,
+      "run": 2,
+      "chars": 44998,
+      "estimated_tokens": 15000,
+      "prompt_tokens": 14636,
+      "completion_tokens": 550,
+      "ttft_s": 1.7833125420002034,
+      "total_s": 13.743839125003433,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 134738
+    },
+    {
+      "size": 15000,
+      "run": 3,
+      "chars": 44993,
+      "estimated_tokens": 14998,
+      "prompt_tokens": 14171,
+      "completion_tokens": 550,
+      "ttft_s": 1.2715964170056395,
+      "total_s": 13.815173792005226,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 106359
+    },
+    {
+      "size": 30000,
+      "run": 1,
+      "chars": 89980,
+      "estimated_tokens": 29994,
+      "prompt_tokens": 27807,
+      "completion_tokens": 550,
+      "ttft_s": 2.7897554579976713,
+      "total_s": 13.199543875001837,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 179159
+    },
+    {
+      "size": 30000,
+      "run": 2,
+      "chars": 89997,
+      "estimated_tokens": 29999,
+      "prompt_tokens": 28276,
+      "completion_tokens": 550,
+      "ttft_s": 2.5491081250002026,
+      "total_s": 12.879036040998471,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 116079
+    },
+    {
+      "size": 30000,
+      "run": 3,
+      "chars": 89995,
+      "estimated_tokens": 29999,
+      "prompt_tokens": 27905,
+      "completion_tokens": 534,
+      "ttft_s": 2.444077041000128,
+      "total_s": 12.49595570800011,
+      "finish_reason": "stop",
+      "error": null,
+      "offset": 153767
+    },
+    {
+      "size": 60000,
+      "run": 1,
+      "chars": 179990,
+      "estimated_tokens": 59997,
+      "prompt_tokens": 55603,
+      "completion_tokens": 550,
+      "ttft_s": 5.493719874997623,
+      "total_s": 16.333297416997084,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 147124
+    },
+    {
+      "size": 60000,
+      "run": 2,
+      "chars": 179992,
+      "estimated_tokens": 59998,
+      "prompt_tokens": 56100,
+      "completion_tokens": 550,
+      "ttft_s": 6.114712499998859,
+      "total_s": 18.65128795799683,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 180729
+    },
+    {
+      "size": 60000,
+      "run": 3,
+      "chars": 179997,
+      "estimated_tokens": 59999,
+      "prompt_tokens": 56065,
+      "completion_tokens": 550,
+      "ttft_s": 6.902686917004758,
+      "total_s": 16.351224083002307,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 93862
+    },
+    {
+      "size": 120000,
+      "run": 1,
+      "chars": 359992,
+      "estimated_tokens": 119998,
+      "prompt_tokens": 112119,
+      "completion_tokens": 550,
+      "ttft_s": 13.816105459001847,
+      "total_s": 26.99141212500399,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 171436
+    },
+    {
+      "size": 120000,
+      "run": 2,
+      "chars": 359996,
+      "estimated_tokens": 119999,
+      "prompt_tokens": 112252,
+      "completion_tokens": 550,
+      "ttft_s": 14.192204708000645,
+      "total_s": 28.3358633750031,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 29618
+    },
+    {
+      "size": 120000,
+      "run": 3,
+      "chars": 359997,
+      "estimated_tokens": 119999,
+      "prompt_tokens": 112203,
+      "completion_tokens": 550,
+      "ttft_s": 15.27771875000326,
+      "total_s": 36.71257987500576,
+      "finish_reason": "length",
+      "error": null,
+      "offset": 12861
+    }
+  ],
+  "pdfs": [
+    {
+      "pdf": "pequeno.pdf",
+      "chars": 12791,
+      "prompt_tokens": 3622,
+      "real_tokens": 3527,
+      "estimated": 4264,
+      "error": 0.20895945562801246
+    },
+    {
+      "pdf": "estrategia-ia-mcti.pdf",
+      "chars": 135260,
+      "prompt_tokens": 32491,
+      "real_tokens": 32396,
+      "estimated": 45087,
+      "error": 0.39174589455488334
+    },
+    {
+      "pdf": "guia-nuvem-ppsi.pdf",
+      "chars": 96765,
+      "prompt_tokens": 24617,
+      "real_tokens": 24522,
+      "estimated": 32255,
+      "error": 0.3153494820977082
+    },
+    {
+      "pdf": "eca-2019-mdh.pdf",
+      "chars": 378133,
+      "prompt_tokens": 104983,
+      "real_tokens": 104888,
+      "estimated": 126045,
+      "error": 0.2017103958508123
+    }
+  ]
+}
