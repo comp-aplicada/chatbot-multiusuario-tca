@@ -12,6 +12,52 @@ Chatbot multiusuário com LLM da Equipe B para a 2ª avaliação (apresentação
 | `scripts/` | Teste de concorrência e smoke test | Eduardo e Pedro |
 | `docs/` | Enunciado, PRD e planos | Todos |
 
+## Projeto final: stub da API
+
+O repositório está no meio da troca de projeto: o front em `frontend/` já é o
+**Resumo de Documentos**, e o backend em `backend/app/` ainda é o chatbot. O
+stub de `backend/stub/` é a ponte entre os dois (issue #57): ele responde o
+contrato da seção 7 da spec com estado em memória, para o front navegar por
+todas as telas antes de a API real existir.
+
+É temporário. As issues #59, #67 e #68 substituem estas rotas pelas de verdade,
+e aí a pasta `stub/` sai.
+
+```bash
+cd backend && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
+```
+
+```bash
+cd backend && .venv/bin/python -m uvicorn stub.main:app --port 8000 --no-access-log
+```
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+O front abre em `http://localhost:5040` e o Vite repassa `/api` para a porta
+8000. O Swagger fica em `http://localhost:8000/api/docs`.
+
+- Usuária de teste: `demo`, senha `demo12345`. O cadastro também funciona.
+- Já vem com 4 PDFs (um sem texto) e 4 resumos: prontos, com falha e consolidado.
+- Tudo fica na memória do processo: reiniciar o servidor volta aos dados de exemplo.
+- Um resumo passa por `pending`, `processing` e `done` em cerca de 6 segundos.
+  `STUB_PROCESSING_DELAY_S` e `STUB_COMPLETION_DELAY_S` mudam esses tempos.
+- PDF com `erro` no nome termina em `failed`; com `scan` no nome fica sem texto.
+- Como o stub não extrai o texto, cada página de um PDF enviado conta 1.800
+  caracteres. A `strategy` sai dos tokens estimados (`ceil(caracteres / 3)`),
+  como na API real: até 60 mil é `direct`, acima é `map_reduce`, e acima de
+  240 mil o resumo é recusado com `document_too_large_for_summary`.
+- POST, PUT, PATCH e DELETE exigem `Origin` conhecido (403 `forbidden_origin`).
+  Pelo navegador isso é automático; no `curl`, mande o cabeçalho:
+
+```bash
+curl -s -X POST http://localhost:8000/api/auth/login -H 'Origin: http://localhost:8000' -H 'Content-Type: application/json' -d '{"login":"demo","password":"demo12345"}' -c /tmp/tca-cookies.txt
+```
+
+Os testes do stub estão em `backend/tests/test_stub.py` e rodam com o resto:
+`cd backend && .venv/bin/python -m pytest`.
+
 ## API
 
 | Ambiente | Base URL | Swagger |
