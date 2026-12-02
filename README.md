@@ -276,6 +276,7 @@ Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padr
 | `tests/test_db.py` | Migração igual aos modelos, índices, restrições e cascatas da seção 5, commit e rollback do `get_db` |
 | `tests/test_auth.py` | `current_user` (cookie ausente, desconhecido ou expirado), token guardado só como SHA-256, flags do cookie |
 | `tests/test_auth_routes.py` | Cadastro (regras de cada campo, 409, foto), login por username ou email, bloqueio na 6ª tentativa, logout, limpeza horária e logs sem dados sensíveis |
+| `tests/test_profile.py` | Edição de perfil (email pede a senha atual, 409), troca de senha que derruba as outras sessões e foto com `ETag`, 304, 413, 415 e EXIF removido |
 | `tests/test_avatar.py`, `test_passwords.py` | Foto regravada em WebP sem EXIF e recusa de bombas; Argon2id e o hash fixo do usuário inexistente |
 | `tests/test_origin.py` | Checagem de `Origin` e `Referer` contra CSRF |
 | `tests/test_health.py` | Health com o banco no ar e fora do ar |
