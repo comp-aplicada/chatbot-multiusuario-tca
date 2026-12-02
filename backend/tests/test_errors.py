@@ -264,6 +264,8 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
         "/api/auth/login",
         "/api/auth/logout",
         "/api/users/me",
+        "/api/users/me/password",
+        "/api/users/me/avatar",
     }
 
 
