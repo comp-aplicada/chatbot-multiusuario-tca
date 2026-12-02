@@ -244,6 +244,7 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
 | 35 | "Fecha #N" no PR não fecha a issue | 0 dos 20 PRs mergeados com "Fecha #" fecharam a issue; o único fechamento automático veio de um "Closes #" | O template de PR passa a usar `Closes #`; as issues abertas foram fechadas à mão |
 | 36 | O cache de prefixo da DeepInfra escondia o prefill na calibração | Com o mesmo texto 3 vezes, 120 mil tokens tiveram o 1º token em 11,5 s na 1ª chamada e em 1,5 a 2,2 s nas outras; a mediana (14,0 s) passava dos 22 s para baixo | Cada execução manda um texto diferente; um PDF enviado é sempre texto novo |
 | 37 | Calibração na DeepInfra: 60 mil tokens no direto cabem nos 22 s | Pior chamada: 18,7 s com 60 mil e 36,7 s com 120 mil; os PDFs reais têm 3,6 a 4,2 caracteres por token | `SUMMARY_DIRECT_MAX_TOKENS=60000` e divisor 3 confirmados |
+| 38 | Primeira medição de ponta a ponta: o map-reduce do ECA ficou em 30,4 s | Um PDF de 26 páginas levou 17,6 s e um de 52, 19,3 s; o de 230 páginas (5 trechos) passou da métrica por 0,4 s | Nada mudou ainda; o B3 do benchmark (#70) decide se o `max_tokens` do map cai |
 
 ### 22. O `RLIMIT_AS` não funciona no macOS (30/11)
 
@@ -403,6 +404,23 @@ Achados do resumo de documentos ([spec](prd-resumo-documentos.md)). A numeraçã
   - Um PDF com 60 mil tokens estimados tem, na prática, de 43 mil a 50 mil tokens reais, e fica mais rápido que os 18,7 s medidos.
   - O lado ruim é que o map-reduce entra antes do necessário: a EBIA tem 45 mil tokens estimados e 32 mil reais.
   - Subir o limite exigiria medir de novo, e o benchmark de 06/12 (#70) mede o caso real.
+
+### 38. Primeira medição de ponta a ponta: o map-reduce do ECA ficou em 30,4 s (01/12)
+
+- **Como:** API local (Mac, Postgres em container), com as rotas de documentos (#113) e de resumo (#68) juntas e a DeepInfra de verdade (`Qwen/Qwen3.8-27B`). Para cada PDF do corpus: upload, pedido de resumo e consulta a cada 1 s até `done`. Uma execução por PDF.
+
+  | PDF | Páginas | Estratégia | Chamadas | Entrada | Saída | `duration_ms` |
+  |---|---|---|---|---|---|---|
+  | `pequeno.pdf` | 26 | direto | 1 | 3.824 | 469 | 17.643 |
+  | `estrategia-ia-mcti.pdf` | 52 | direto | 1 | 32.698 | 554 | 19.276 |
+  | `eca-2019-mdh.pdf` | 230 | map-reduce (5 trechos) | 6 | 108.806 | 2.472 | 30.376 |
+
+- **O que mostra:**
+  - O tamanho da entrada pesa pouco no direto. O PDF de 3,8 mil tokens levou 17,6 s, quase o mesmo que o de 32,7 mil (19,3 s): o tempo é da saída, e essa chamada gerou a uns 27 tokens por segundo, no ritmo mais lento da calibração (achado 37).
+  - No map-reduce, os 5 maps rodam em paralelo, mas o reduce só começa quando o mais lento termina, e gera mais 500 tokens. São duas gerações em sequência, e o total ficou 0,4 s acima dos 30 s.
+  - Os resumos vieram no formato da 6.6.3, com 308 a 385 palavras, e o do ECA cita as leis e os números do texto.
+- **O que fizemos:** nada mudou ainda; foi uma execução só. A spec pede mediana abaixo de 30 s no B3 (o caso map-reduce) e só registra o máximo. Se o benchmark de 06/12 (#70) confirmar, a alavanca mais barata é baixar o `MAX_TOKENS_MAP` (600) ou o tamanho pedido do resumo parcial, que encurta o map mais lento.
+- **Para explicar:** no resumo, o gargalo é gerar texto, não ler o PDF. Paralelizar os maps ajuda, mas o reduce é uma segunda geração que não dá para paralelizar.
 
 ---
 
