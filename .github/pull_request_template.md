@@ -2,7 +2,9 @@
 
 <!-- Resumo curto do que este PR faz e por quê. -->
 
-Fecha #
+<!-- A palavra-chave tem de ficar em inglês (Closes, Fixes ou Resolves): com "Fecha", o GitHub não fecha a issue no merge (achado 35). Para entrega parcial, troque por "Parte de #N". -->
+
+Closes #
 
 ## Como testar
 

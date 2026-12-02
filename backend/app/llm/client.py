@@ -146,7 +146,16 @@ class LLMClient:
             choice = response.choices[0] if response.choices else None
             text = clean_reply(choice.message.content if choice else None)
             if not text:
-                logger.error("llm_empty_reply kind=%s attempt=%d", kind, attempt)
+                # finish_reason=length aqui quer dizer que o max_tokens acabou
+                # antes do fim do <think>: sobra só raciocínio, que o
+                # clean_reply apaga.
+                logger.error(
+                    "llm_empty_reply kind=%s attempt=%d finish_reason=%s max_tokens=%d",
+                    kind,
+                    attempt,
+                    choice.finish_reason if choice else None,
+                    max_tokens,
+                )
                 raise LLMUnavailable()
             if choice is not None and choice.finish_reason == "length":
                 # Aceita o texto cortado, mas deixa rastro: se aparecer no
