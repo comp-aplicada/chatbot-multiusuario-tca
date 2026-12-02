@@ -7,26 +7,30 @@ Antes de subir, o esquema do banco precisa estar na versão atual:
     uvicorn app.main:app --port 8000
 """
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
-from datetime import datetime
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import delete, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.auth.routes import router as auth_router
 from app.config import Settings, get_settings
-from app.db.models import utcnow
+from app.db.models import AuthSession, utcnow
 from app.db.session import create_engine, create_session_factory
 from app.errors import is_database_unavailable, register_error_handlers
 from app.openapi import use_contract_errors
 from app.schemas import HealthOut
-from app.security import make_origin_middleware
+from app.security import LoginThrottle, make_origin_middleware
 from app.users.routes import router as users_router
 
 logger = logging.getLogger(__name__)
+
+CLEANUP_INTERVAL_S = 3600  # limpeza horária (6.3, item 7)
 
 
 def configure_logging() -> None:
@@ -38,16 +42,44 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+async def cleanup(
+    db_sessions: async_sessionmaker[AsyncSession],
+    throttle: LoginThrottle,
+    clock: Callable[[], datetime],
+) -> int:
+    """Apaga as sessões de login expiradas e as chaves de bloqueio sem falhas
+    na janela. Devolve quantas sessões saíram."""
+    async with db_sessions() as session, session.begin():
+        result = await session.execute(
+            delete(AuthSession).where(AuthSession.expires_at <= clock())
+        )
+    pruned = throttle.prune()
+    logger.info("cleanup auth_sessions=%d login_keys=%d", result.rowcount, pruned)
+    return result.rowcount
+
+
+async def cleanup_loop(app: FastAPI, interval_s: float) -> None:
+    while True:
+        await asyncio.sleep(interval_s)
+        try:
+            await cleanup(app.state.db_sessions, app.state.login_throttle, app.state.clock)
+        except Exception:
+            # Um banco fora do ar não pode matar a tarefa: tenta na próxima hora.
+            logger.exception("cleanup_failed")
+
+
 def create_app(
     settings: Settings | None = None,
     *,
     engine: AsyncEngine | None = None,
     clock: Callable[[], datetime] = utcnow,
+    cleanup_interval_s: float = CLEANUP_INTERVAL_S,
 ) -> FastAPI:
     """Monta a aplicação.
 
-    `engine` e `clock` existem para os testes: um banco de teste e um relógio
-    controlado. Sem eles, o lifespan cria a engine a partir da DATABASE_URL.
+    `engine`, `clock` e `cleanup_interval_s` existem para os testes: um banco
+    de teste, um relógio controlado e a limpeza rodando mais vezes. Sem eles, o
+    lifespan cria a engine a partir da DATABASE_URL.
     """
     settings = settings or get_settings()
 
@@ -61,9 +93,18 @@ def create_app(
         app.state.clock = clock
         app.state.engine = db_engine
         app.state.db_sessions = create_session_factory(db_engine)
+        app.state.login_throttle = LoginThrottle(
+            max_failures=settings.login_max_failures,
+            lockout=timedelta(minutes=settings.login_lockout_min),
+            clock=clock,
+        )
+        cleanup_task = asyncio.create_task(cleanup_loop(app, cleanup_interval_s))
         try:
             yield
         finally:
+            cleanup_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup_task
             if own_engine:
                 await db_engine.dispose()
 
@@ -102,6 +143,7 @@ def create_app(
     app.middleware("http")(make_origin_middleware(settings.app_origin))
     register_error_handlers(app)
     use_contract_errors(app)
+    app.include_router(auth_router)
     app.include_router(users_router)
     return app
 

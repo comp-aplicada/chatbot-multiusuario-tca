@@ -258,7 +258,13 @@ def test_swagger_nao_mostra_o_422_do_fastapi():
     schema = create_app(make_settings()).openapi()
 
     assert "HTTPValidationError" not in schema["components"]["schemas"]
-    assert set(schema["paths"]) == {"/api/health", "/api/users/me"}
+    assert set(schema["paths"]) == {
+        "/api/health",
+        "/api/auth/register",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/users/me",
+    }
 
 
 @pytest.mark.parametrize(("path", "status"), [("/banco", 503), ("/disco", 500)])
