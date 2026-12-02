@@ -1,6 +1,8 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic-settings>=2.4
+# Formulários multipart: cadastro com foto e upload de PDF.
+python-multipart>=0.0.9
 # openai 3.x usa httpx2, que o respx não intercepta nos testes; fica no 2.x.
 openai>=2.54,<3
 # Extração de texto dos PDFs, num subprocesso isolado (app/documents/extract.py).
