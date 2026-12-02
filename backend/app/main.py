@@ -98,9 +98,11 @@ def create_app(
         try:
             yield
         finally:
-            await _with_database(runner.shutdown, "shutdown")
-            if own_engine:
-                await db_engine.dispose()
+            try:
+                await _with_database(runner.shutdown, "shutdown")
+            finally:
+                if own_engine:
+                    await db_engine.dispose()
 
     app = FastAPI(
         title="Resumo de Documentos (TCA, Equipe B)",
