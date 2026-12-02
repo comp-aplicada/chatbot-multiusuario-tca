@@ -448,3 +448,45 @@ async def test_subprocesso_recebe_os_limites(tmp_path):
     result = await extractor.extract(tmp_path / "doc.pdf")
 
     assert result.pages == [f"{tmp_path / 'doc.pdf'} --max-chars 123 --memory-mb 456"]
+
+
+async def test_subprocesso_nao_herda_o_ambiente_da_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "chave-que-nao-pode-vazar")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:senha@db/app")
+    command = fake_command(
+        tmp_path,
+        """
+        print(json.dumps({"page_count": 1, "pages": [" ".join(sorted(os.environ))],
+                          "text_chars": 1}))
+        """,
+    )
+    extractor = PdfExtractor(ExtractLimits(timeout_s=5), command=command)
+
+    result = await extractor.extract(tmp_path / "doc.pdf")
+
+    names = set(result.pages[0].split())
+    assert "LLM_API_KEY" not in names
+    assert "DATABASE_URL" not in names
+    assert {"PATH", "PYTHONPATH"} <= names
+
+
+@pytest.mark.parametrize(
+    ("text_chars", "has_text"),
+    [(99, False), (100, True), (101, True)],
+    ids=["um-abaixo", "no-limite", "um-acima"],
+)
+async def test_has_text_no_limite_de_min_text_chars(tmp_path, text_chars, has_text):
+    command = fake_command(
+        tmp_path,
+        f"""
+        print(json.dumps({{"page_count": 1, "pages": ["x"],
+                          "text_chars": {text_chars}}}))
+        """,
+    )
+    extractor = PdfExtractor(
+        ExtractLimits(timeout_s=5, min_text_chars=100), command=command
+    )
+
+    result = await extractor.extract(tmp_path / "doc.pdf")
+
+    assert result.has_text is has_text
