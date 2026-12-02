@@ -103,13 +103,14 @@ class SummaryRunner:
                         duration_ms=duration_ms(created_at, now),
                     )
                 )
-        if rows:
-            logger.warning("summaries_interrupted count=%d", len(rows))
+        for summary_id, _ in rows:
+            logger.warning("summary_failed sum=%s code=interrupted", short(summary_id))
         return len(rows)
 
     async def shutdown(self) -> None:
-        """Shutdown: cancela as tasks e grava os resumos delas como
-        `interrupted`."""
+        """Shutdown: cancela as tasks (cada uma grava o próprio resumo como
+        `interrupted`, com os contadores) e, por garantia, marca o que tiver
+        sobrado ativo."""
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -120,6 +121,30 @@ class SummaryRunner:
     # --- tarefa de um resumo ----------------------------------------------
 
     async def _run(self, summary_id: UUID) -> None:
+        """Nenhuma exceção sai daqui: uma task que morre calada deixaria o
+        resumo preso em `processing` e o erro (com o texto do resumo nos
+        parâmetros do SQL) no log do asyncio."""
+        try:
+            await self._execute(summary_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 (a task não pode morrer calada)
+            # Só o tipo: a mensagem do SQLAlchemy traz os parâmetros (6.9).
+            logger.error(
+                "summary_task_error sum=%s error=%s",
+                short(summary_id),
+                type(exc).__name__,
+            )
+            try:
+                await self._fail(summary_id, "internal_error", _Usage())
+            except Exception as again:  # noqa: BLE001
+                logger.error(
+                    "summary_task_error sum=%s error=%s stage=fail",
+                    short(summary_id),
+                    type(again).__name__,
+                )
+
+    async def _execute(self, summary_id: UUID) -> None:
         loaded = await self._start(summary_id)
         if loaded is None:
             return
@@ -140,20 +165,27 @@ class SummaryRunner:
                     )
                 )
 
+        deadline = asyncio.timeout(self.job_timeout_s)
         try:
-            async with asyncio.timeout(self.job_timeout_s):
+            async with deadline:
                 result = await self.pipeline.summarize_single(
                     name, pages, on_call=on_call
                 )
         except TimeoutError:
-            # Estourou o SUMMARY_JOB_TIMEOUT_S da tarefa inteira.
-            await self._fail(summary_id, "llm_timeout", usage)
+            # Só é llm_timeout se o prazo da tarefa estourou; outro timeout
+            # (o connect do banco num on_call, por exemplo) é erro interno.
+            code = "llm_timeout" if deadline.expired() else "internal_error"
+            await self._fail(summary_id, code, usage)
         except (LLMTimeout, LLMUnavailable) as exc:
             await self._fail(summary_id, exc.code, usage)
         except asyncio.CancelledError:
-            raise  # shutdown: o recover_interrupted grava o resumo
-        except Exception:
-            logger.exception("summary_error sum=%s", short(summary_id))
+            # Shutdown: grava o próprio resumo, com as chamadas já feitas.
+            await self._fail(summary_id, "interrupted", usage)
+            raise
+        except Exception as exc:  # noqa: BLE001 (a task não pode morrer calada)
+            logger.error(
+                "summary_error sum=%s error=%s", short(summary_id), type(exc).__name__
+            )
             await self._fail(summary_id, "internal_error", usage)
         else:
             await self._finish(summary_id, result)
@@ -190,11 +222,13 @@ class SummaryRunner:
     async def _finish(self, summary_id: UUID, result: PipelineResult) -> None:
         async with self.sessions() as session, session.begin():
             summary = await session.get(Summary, summary_id, with_for_update=True)
-            if summary is None:
-                return
+            if summary is None or summary.status != "processing":
+                return  # já foi marcado interrupted; não sobrescreve
             now = self.clock()
             summary.status = "done"
-            summary.content = result.text
+            # O Postgres recusa NUL em text; o texto do PDF já sai sem NUL
+            # (6.5), mas a saída do modelo não passa por aquela limpeza.
+            summary.content = result.text.replace("\x00", "")
             summary.error_code = None
             summary.strategy = result.strategy
             summary.llm_calls = result.llm_calls
@@ -214,7 +248,7 @@ class SummaryRunner:
     async def _fail(self, summary_id: UUID, code: str, usage: _Usage) -> None:
         async with self.sessions() as session, session.begin():
             summary = await session.get(Summary, summary_id, with_for_update=True)
-            if summary is None:
+            if summary is None or summary.status not in ACTIVE_STATUSES:
                 return
             self._mark_failed(summary, code, usage)
 
