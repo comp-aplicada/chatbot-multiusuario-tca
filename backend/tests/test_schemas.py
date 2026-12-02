@@ -1,138 +1,192 @@
-"""Modelos Pydantic do contrato (PRD, seção 5)."""
+"""Objetos do contrato (spec, seção 7): o que as rotas devolvem."""
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 
-from app.config import get_settings
+from app.db.models import Document, Summary, SummarySource, User
 from app.schemas import (
-    ErrorResponse,
-    Health,
-    MessageOut,
-    MessageRequest,
-    MessageResponse,
-    SessionCreated,
-    SessionCreateRequest,
-    SessionDetail,
+    DocumentOut,
+    SummaryDetailOut,
+    SummaryOut,
+    UserOut,
+    to_iso_utc,
 )
 
-MAX_CHARS = get_settings().message_max_chars
-QUANDO = datetime(2026, 11, 11, 14, 0, 0, 987654, tzinfo=timezone.utc)
+QUANDO = datetime(2026, 12, 1, 14, 6, 0, 123456, tzinfo=timezone.utc)
 
 
-def test_requisicao_de_sessao_sem_persona_usa_geral():
-    assert SessionCreateRequest().persona == "geral"
-
-
-@pytest.mark.parametrize("persona", ["geral", "juridico"])
-def test_requisicao_de_sessao_aceita_as_personas_do_contrato(persona):
-    assert SessionCreateRequest(persona=persona).persona == persona
-
-
-def test_requisicao_de_sessao_recusa_persona_desconhecida():
-    with pytest.raises(ValidationError):
-        SessionCreateRequest(persona="medico")
-
-
-def test_pergunta_e_gravada_sem_espacos_nas_pontas():
-    assert MessageRequest(content="  Olá, tudo bem?\n").content == "Olá, tudo bem?"
-
-
-@pytest.mark.parametrize("content", ["", "   ", "\n\t "])
-def test_pergunta_vazia_depois_do_strip_e_recusada(content):
-    with pytest.raises(ValidationError):
-        MessageRequest(content=content)
-
-
-def test_pergunta_com_o_tamanho_maximo_e_aceita():
-    assert len(MessageRequest(content="a" * MAX_CHARS).content) == MAX_CHARS
-
-
-def test_pergunta_acima_do_tamanho_maximo_e_recusada():
-    with pytest.raises(ValidationError):
-        MessageRequest(content="a" * (MAX_CHARS + 1))
-
-
-def test_tamanho_da_pergunta_e_medido_depois_do_strip():
-    content = "  " + "a" * MAX_CHARS + "  "
-
-    assert len(MessageRequest(content=content).content) == MAX_CHARS
-
-
-def test_datas_saem_em_iso_8601_utc_com_z_e_sem_fracao():
-    created = SessionCreated(session_id="abc", persona="geral", created_at=QUANDO)
-
-    assert created.model_dump(mode="json")["created_at"] == "2026-11-11T14:00:00Z"
-
-
-def test_data_em_outro_fuso_e_convertida_para_utc():
-    brasilia = timezone(timedelta(hours=-3))
-    message = MessageOut(
-        role="user",
-        content="oi",
-        created_at=datetime(2026, 11, 11, 11, 0, 0, tzinfo=brasilia),
-    )
-
-    assert message.model_dump(mode="json")["created_at"] == "2026-11-11T14:00:00Z"
-
-
-def test_detalhe_da_sessao_tem_os_campos_do_contrato():
-    detail = SessionDetail(
-        session_id="abc",
-        persona="juridico",
+def _user(**fields) -> User:
+    values = dict(
+        id=uuid4(),
+        full_name="Maria Eduarda Farias Gomes",
+        username="mariaeduarda",
+        email="maria@exemplo.com",
+        password_hash="hash",
+        bio=None,
+        avatar_path=None,
         created_at=QUANDO,
-        last_activity=QUANDO,
-        messages=[MessageOut(role="user", content="oi", created_at=QUANDO)],
+        updated_at=QUANDO,
+    )
+    return User(**{**values, **fields})
+
+
+def _summary(**fields) -> Summary:
+    values = dict(
+        id=uuid4(),
+        user_id=uuid4(),
+        kind="multi",
+        status="done",
+        content="## Visão geral\nTexto.",
+        error_code=None,
+        model="Qwen/Qwen3.8-27B",
+        prompt_version="v1",
+        strategy="consolidated",
+        llm_calls=1,
+        prompt_tokens=2410,
+        completion_tokens=702,
+        created_at=QUANDO,
+        finished_at=QUANDO + timedelta(seconds=14.21),
+        duration_ms=14210,
+        is_child=False,
+    )
+    return Summary(**{**values, **fields})
+
+
+def test_datas_saem_em_utc_com_z_e_sem_fracao():
+    brasilia = timezone(timedelta(hours=-3))
+
+    assert to_iso_utc(QUANDO) == "2026-12-01T14:06:00Z"
+    assert to_iso_utc(datetime(2026, 12, 1, 11, 6, tzinfo=brasilia)) == "2026-12-01T14:06:00Z"
+
+
+def test_usuario_no_formato_7_2():
+    user = _user()
+
+    body = UserOut.from_model(user).model_dump(mode="json")
+
+    assert body == {
+        "id": str(user.id),
+        "full_name": "Maria Eduarda Farias Gomes",
+        "username": "mariaeduarda",
+        "email": "maria@exemplo.com",
+        "bio": None,
+        "avatar_url": None,
+        "created_at": "2026-12-01T14:06:00Z",
+    }
+
+
+def test_avatar_url_leva_o_updated_at_em_epoch():
+    user = _user(avatar_path="avatars/x.webp", updated_at=QUANDO)
+
+    url = UserOut.from_model(user).avatar_url
+
+    assert url == f"/api/users/me/avatar?v={int(QUANDO.timestamp())}"
+
+
+def test_documento_no_formato_7_4():
+    document = Document(
+        id=uuid4(),
+        user_id=uuid4(),
+        original_name="relatorio-anual-2025.pdf",
+        storage_path="x/y.pdf",
+        size_bytes=4_821_331,
+        sha256="0" * 64,
+        page_count=42,
+        text_chars=90_000,
+        has_text=True,
+        created_at=QUANDO,
     )
 
-    assert detail.model_dump(mode="json") == {
-        "session_id": "abc",
-        "persona": "juridico",
-        "created_at": "2026-11-11T14:00:00Z",
-        "last_activity": "2026-11-11T14:00:00Z",
-        "messages": [
-            {"role": "user", "content": "oi", "created_at": "2026-11-11T14:00:00Z"}
+    body = DocumentOut.from_model(document, summary_count=2).model_dump(mode="json")
+
+    assert body == {
+        "id": str(document.id),
+        "name": "relatorio-anual-2025.pdf",
+        "size_bytes": 4_821_331,
+        "page_count": 42,
+        "has_text": True,
+        "created_at": "2026-12-01T14:06:00Z",
+        "summary_count": 2,
+    }
+
+
+def test_resumo_no_formato_7_5_com_fontes_na_ordem_e_documento_removido():
+    summary = _summary()
+    doc_id = uuid4()
+    sources = [
+        SummarySource(summary_id=summary.id, position=1, document_id=None, document_name="contrato-antigo.pdf"),
+        SummarySource(summary_id=summary.id, position=0, document_id=doc_id, document_name="relatorio-anual-2025.pdf"),
+    ]
+
+    body = SummaryDetailOut.from_model(summary, sources).model_dump(mode="json")
+
+    assert body == {
+        "id": str(summary.id),
+        "kind": "multi",
+        "status": "done",
+        "documents": [
+            {"id": str(doc_id), "name": "relatorio-anual-2025.pdf"},
+            {"id": None, "name": "contrato-antigo.pdf"},
         ],
+        "content": "## Visão geral\nTexto.",
+        "error": None,
+        "strategy": "consolidated",
+        "model": "Qwen/Qwen3.8-27B",
+        "llm_calls": 1,
+        "prompt_tokens": 2410,
+        "completion_tokens": 702,
+        "created_at": "2026-12-01T14:06:00Z",
+        "finished_at": "2026-12-01T14:06:14Z",
+        "duration_ms": 14210,
     }
 
 
-def test_resposta_da_pergunta_tem_os_campos_do_contrato():
-    response = MessageResponse(
-        session_id="abc",
-        reply=MessageOut(role="assistant", content="olá", created_at=QUANDO),
-    )
+def test_resumo_da_listagem_nao_tem_content():
+    body = SummaryOut.from_model(_summary(), []).model_dump(mode="json")
 
-    assert response.model_dump(mode="json") == {
-        "session_id": "abc",
-        "reply": {
-            "role": "assistant",
-            "content": "olá",
-            "created_at": "2026-11-11T14:00:00Z",
-        },
-    }
+    assert "content" not in body
 
 
-def test_health_tem_os_campos_do_contrato():
-    health = Health(active_sessions=3, model="qwen/qwen3.8-27b")
+@pytest.mark.parametrize("status", ["pending", "processing", "failed"])
+def test_content_so_vem_quando_done(status):
+    summary = _summary(status=status, error_code="llm_timeout" if status == "failed" else None)
 
-    assert health.model_dump(mode="json") == {
-        "status": "ok",
-        "active_sessions": 3,
-        "model": "qwen/qwen3.8-27b",
-    }
+    assert SummaryDetailOut.from_model(summary, []).content is None
 
 
-def test_erro_tem_o_formato_padrao():
-    error = ErrorResponse(error={"code": "session_not_found", "message": "x"})
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("llm_timeout", "O modelo demorou demais para responder. Tente gerar de novo."),
+        ("llm_unavailable", "O modelo está indisponível no momento. Tente gerar de novo."),
+        ("interrupted", "A geração foi interrompida. Tente gerar de novo."),
+        ("internal_error", "Erro interno ao gerar o resumo."),
+    ],
+)
+def test_resumo_failed_traz_o_erro_da_tabela_7_10(code, message):
+    summary = _summary(status="failed", content=None, error_code=code)
 
-    assert error.model_dump(mode="json") == {
-        "error": {"code": "session_not_found", "message": "x"}
-    }
+    error = SummaryOut.from_model(summary, []).error
+
+    assert error is not None
+    assert (error.code, error.message) == (code, message)
 
 
-def test_datas_aparecem_como_date_time_no_swagger():
-    schema = SessionCreated.model_json_schema(mode="serialization")
+def test_failed_com_codigo_desconhecido_vira_internal_error():
+    summary = _summary(status="failed", content=None, error_code="algo_novo")
 
-    assert schema["properties"]["created_at"]["type"] == "string"
-    assert schema["properties"]["created_at"]["format"] == "date-time"
+    error = SummaryOut.from_model(summary, []).error
+
+    assert error.message == "Erro interno ao gerar o resumo."
+
+
+def test_resumo_em_andamento_nao_tem_erro_nem_fim():
+    summary = _summary(status="processing", content=None, strategy=None, finished_at=None, duration_ms=None)
+
+    body = SummaryOut.from_model(summary, []).model_dump(mode="json")
+
+    assert body["error"] is None
+    assert body["finished_at"] is None
+    assert body["duration_ms"] is None

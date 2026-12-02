@@ -1,6 +1,8 @@
 """Compara modelos do LLM com 10 perguntas fixas (seção 8.5 do PRD).
 
-Usa os prompts reais de backend/app/llm/personas.py e só a biblioteca padrão.
+Usa os prompts reais do chatbot, lidos de backend/app/llm/personas.py na tag
+v1-chatbot (o arquivo saiu da main com o projeto final), e só a biblioteca
+padrão.
 Cada modelo roda as perguntas em sequência, e os modelos rodam em paralelo.
 
 Uso:
@@ -12,9 +14,9 @@ a conclusão ficam em docs/escolha-do-modelo.md.
 """
 
 import argparse
-import importlib.util
 import json
 import os
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -73,12 +75,21 @@ QUESTIONS = [
 ]
 
 
+PERSONAS_REF = "v1-chatbot:backend/app/llm/personas.py"
+
+
 def load_personas() -> dict[str, str]:
-    path = ROOT / "backend" / "app" / "llm" / "personas.py"
-    spec = importlib.util.spec_from_file_location("personas", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.PERSONAS
+    """Lê o PERSONAS do chatbot direto da tag, sem precisar fazer checkout."""
+    source = subprocess.run(
+        ["git", "show", PERSONAS_REF],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    namespace: dict[str, object] = {}
+    exec(compile(source, PERSONAS_REF, "exec"), namespace)
+    return namespace["PERSONAS"]
 
 
 def call(provider: str, model: str, messages: list[dict], max_tokens: int) -> dict:

@@ -1,31 +1,36 @@
-"""Aplicação FastAPI do chatbot multiusuário (PRD, seções 3 e 4.5).
+"""Aplicação FastAPI do resumo de documentos (spec do projeto final, seção 6).
 
-Sobe com 1 worker: as sessões ficam na memória do processo (seção 4.4).
+Sobe com 1 worker (seção 3.1): as tarefas de resumo rodam dentro do processo.
+Antes de subir, o esquema do banco precisa estar na versão atual:
 
-    uvicorn app.main:app --port 8000 --no-access-log
+    alembic upgrade head
+    uvicorn app.main:app --port 8000
 """
 
-import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings, get_settings
-from app.errors import LLMUnavailable, register_error_handlers
-from app.llm.client import LLMClient
+from app.db.models import utcnow
+from app.db.session import create_engine, create_session_factory
+from app.errors import is_database_unavailable, register_error_handlers
 from app.openapi import use_contract_errors
-from app.routes.sessions import ChatLLM, router
-from app.sessions.store import SessionStore
+from app.schemas import HealthOut
+from app.security import make_origin_middleware
+from app.users.routes import router as users_router
 
 logger = logging.getLogger(__name__)
 
-CLEANUP_INTERVAL_S = 60
-
 
 def configure_logging() -> None:
-    """Logs da aplicação em INFO no terminal (são os que aparecem na demo)."""
+    """Logs da aplicação em INFO, no formato do chatbot (seção 6.9)."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -33,76 +38,71 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-class UnconfiguredLLM:
-    """Usado quando LLM_API_KEY não foi definida: toda pergunta responde 503.
-
-    Assim a API sobe sem a chave (health, sessões e Swagger funcionam) e o
-    problema aparece no log, em vez de o servidor não iniciar.
-    """
-
-    async def chat(self, persona: str, history: object, question: str) -> str:
-        raise LLMUnavailable()
-
-
-def build_llm(settings: Settings) -> ChatLLM:
-    if not settings.llm_api_key:
-        logger.warning(
-            "llm_api_key_missing: defina LLM_API_KEY no .env; "
-            "até lá, toda pergunta responde 503"
-        )
-        return UnconfiguredLLM()
-    return LLMClient(settings)
-
-
-async def cleanup_loop(store: SessionStore, interval_s: float) -> None:
-    """Remove as sessões expiradas a cada `interval_s` segundos."""
-    while True:
-        await asyncio.sleep(interval_s)
-        try:
-            removed = await store.cleanup_expired()
-        except Exception:
-            logger.exception("cleanup_failed")
-            continue
-        if removed:
-            logger.info("cleanup removed=%d", removed)
-
-
 def create_app(
     settings: Settings | None = None,
     *,
-    cleanup_interval_s: float = CLEANUP_INTERVAL_S,
+    engine: AsyncEngine | None = None,
+    clock: Callable[[], datetime] = utcnow,
 ) -> FastAPI:
+    """Monta a aplicação.
+
+    `engine` e `clock` existem para os testes: um banco de teste e um relógio
+    controlado. Sem eles, o lifespan cria a engine a partir da DATABASE_URL.
+    """
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging()
-        # Instâncias únicas do processo, injetadas nas rotas com Depends.
+        own_engine = engine is None
+        db_engine = engine or create_engine(settings.database_url)
+        # Instâncias únicas do processo, lidas pelas dependências.
         app.state.settings = settings
-        app.state.store = SessionStore(
-            ttl_min=settings.session_ttl_min, max_sessions=settings.session_max
-        )
-        app.state.llm = build_llm(settings)
-        cleanup = asyncio.create_task(
-            cleanup_loop(app.state.store, cleanup_interval_s)
-        )
+        app.state.clock = clock
+        app.state.engine = db_engine
+        app.state.db_sessions = create_session_factory(db_engine)
         try:
             yield
         finally:
-            cleanup.cancel()
-            with suppress(asyncio.CancelledError):
-                await cleanup
+            if own_engine:
+                await db_engine.dispose()
 
     app = FastAPI(
-        title="Chatbot Multiusuário (TCA, Equipe B)",
+        title="Resumo de Documentos (TCA, Equipe B)",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
         redoc_url=None,
         lifespan=lifespan,
     )
+
+    @app.get(
+        "/api/health",
+        response_model=HealthOut,
+        tags=["saúde"],
+        summary="Estado da API e do banco",
+        responses={503: {"model": HealthOut, "description": "Banco fora do ar"}},
+    )
+    async def health(request: Request) -> JSONResponse:
+        """Faz um `SELECT 1`. Com o banco fora do ar, responde 503 (seção 7.7)."""
+        database = "ok"
+        try:
+            async with request.app.state.engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        except Exception as exc:
+            if not is_database_unavailable(exc):
+                raise
+            logger.error("health_database_error error=%s", type(exc).__name__)
+            database = "error"
+        ok = database == "ok"
+        body = HealthOut(
+            status="ok" if ok else "error", database=database, model=settings.llm_model
+        )
+        return JSONResponse(body.model_dump(), status_code=200 if ok else 503)
+
+    app.middleware("http")(make_origin_middleware(settings.app_origin))
     register_error_handlers(app)
     use_contract_errors(app)
-    app.include_router(router)
+    app.include_router(users_router)
     return app
 
 
