@@ -652,9 +652,12 @@ Objeto resumo (na listagem, sem `content`):
   "completion_tokens": 702,
   "created_at": "2026-12-01T14:06:00Z",
   "finished_at": "2026-12-01T14:06:14Z",
-  "duration_ms": 14210
+  "duration_ms": 14210,
+  "is_child": false
 }
 ```
+
+`is_child` é `true` nos resumos individuais que a API gerou sozinha dentro de um consolidado (6.6.2, item 2). Eles aparecem na lista como qualquer `single`; o campo deixa o front marcar que vieram de um consolidado, já que o usuário não os pediu um a um.
 
 Com `status = failed`, `content` é `null` e `error` é `{ "code": "llm_timeout", "message": "…" }` (seção 7.10).
 

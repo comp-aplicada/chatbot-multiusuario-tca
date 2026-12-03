@@ -140,6 +140,7 @@ def test_resumo_no_formato_7_5_com_fontes_na_ordem_e_documento_removido():
         "created_at": "2026-12-01T14:06:00Z",
         "finished_at": "2026-12-01T14:06:14Z",
         "duration_ms": 14210,
+        "is_child": False,
     }
 
 
@@ -190,3 +191,11 @@ def test_resumo_em_andamento_nao_tem_erro_nem_fim():
     assert body["error"] is None
     assert body["finished_at"] is None
     assert body["duration_ms"] is None
+
+
+def test_resumo_filho_sai_com_is_child():
+    summary = _summary(kind="single", is_child=True)
+
+    body = SummaryOut.from_model(summary, []).model_dump(mode="json")
+
+    assert body["is_child"] is True

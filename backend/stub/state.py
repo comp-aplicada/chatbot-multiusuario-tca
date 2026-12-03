@@ -452,6 +452,7 @@ class StubState:
                 if summary.finished_at is None
                 else round((summary.finished_at - summary.created_at) * 1000)
             ),
+            "is_child": summary.is_child,
         }
         if with_content:
             body["content"] = summary.content if summary.status == "done" else None

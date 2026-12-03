@@ -28,6 +28,9 @@ def create_engine(database_url: str, **kwargs) -> AsyncEngine:
     kwargs.setdefault("pool_size", POOL_SIZE)
     # Descarta conexões que o Postgres fechou (restart do container).
     kwargs.setdefault("pool_pre_ping", True)
+    # Os erros do SQLAlchemy citam os parâmetros do comando, que podem ser o
+    # texto de um resumo ou de um documento; os logs não podem ter isso (6.9).
+    kwargs.setdefault("hide_parameters", True)
     return create_async_engine(database_url, **kwargs)
 
 
