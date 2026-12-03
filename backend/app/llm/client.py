@@ -170,3 +170,18 @@ class LLMClient:
             )
 
         raise LLMUnavailable()  # inalcançável: o laço sempre retorna ou levanta
+
+
+class UnconfiguredLLM:
+    async def complete(
+        self, system: str, user: str, *, max_tokens: int, kind: str = "resumo"
+    ) -> LLMResult:
+        logger.error("llm_api_key_missing kind=%s", kind)
+        raise LLMUnavailable()
+
+
+def create_llm(settings: LLMSettings) -> LLMClient | UnconfiguredLLM:
+    if not settings.llm_api_key:
+        logger.warning("llm_api_key_missing")
+        return UnconfiguredLLM()
+    return LLMClient(settings)

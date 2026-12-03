@@ -27,7 +27,7 @@ from app.documents.extraction import ExtractLimits, PdfExtractor
 from app.documents.routes import router as documents_router
 from app.documents.storage import DocumentStorage
 from app.errors import is_database_unavailable, register_error_handlers
-from app.llm.client import LLMClient
+from app.llm.client import create_llm
 from app.openapi import use_contract_errors
 from app.schemas import HealthOut
 from app.security import LoginThrottle, make_origin_middleware
@@ -147,7 +147,7 @@ def create_app(
         app.state.pdf_extractor = PdfExtractor(extract_limits(settings))
         runner = SummaryRunner(
             app.state.db_sessions,
-            SummaryPipeline(LLMClient(settings), pipeline_config(settings)),
+            SummaryPipeline(create_llm(settings), pipeline_config(settings)),
             job_timeout_s=settings.summary_job_timeout_s,
             clock=clock,
         )

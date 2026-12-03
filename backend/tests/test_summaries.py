@@ -593,6 +593,27 @@ async def test_shutdown_cancela_a_tarefa_e_grava_interrupted_com_contadores(
     assert summary.content is None
 
 
+async def test_api_starts_without_llm_key_and_summary_fails_as_unavailable(
+    engine, settings, clock, user, logged_client, make_document, caplog
+):
+    document = await make_document()
+    app = create_app(
+        settings.model_copy(update={"llm_api_key": ""}), engine=engine, clock=clock
+    )
+    async with app.router.lifespan_context(app), http_client(app) as anonymous:
+        health = await anonymous.get("/api/health")
+        anonymous.cookies = (await logged_client(user)).cookies
+        created = (await create(anonymous, document.id)).json()["summary"]
+        await app.state.summary_runner.wait_idle()
+        failed = await fetch(anonymous, created["id"])
+
+    assert health.status_code == 200
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "llm_unavailable"
+    assert failed["content"] is None
+    assert "llm_api_key_missing" in caplog.text
+
+
 # --- robustez da tarefa ---------------------------------------------------
 
 
