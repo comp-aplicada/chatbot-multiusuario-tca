@@ -10,6 +10,10 @@ Sem `TEST_DATABASE_URL` definida e sem o container no ar, os testes que usam o
 banco são pulados com o motivo. Com a variável definida (como no CI), um banco
 fora do ar é erro.
 
+Os testes apagam o esquema inteiro do banco. Por isso só rodam num banco cujo
+nome termina em `_test`: uma `TEST_DATABASE_URL` apontando para produção por
+engano falha antes de tocar em qualquer tabela.
+
 Fixtures principais:
 - `client`: cliente HTTP anônimo, já com o `Origin` aceito pela API;
 - `make_user(...)`: cria um usuário direto no banco;
@@ -36,7 +40,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -116,11 +120,22 @@ async def _reset_schema(url: str) -> None:
         await engine.dispose()
 
 
+def check_test_database(url: str) -> None:
+    """Recusa banco que não seja de teste: a fixture abaixo apaga o esquema."""
+    name = make_url(url).database or ""
+    if not name.endswith("_test"):
+        pytest.fail(
+            f"TEST_DATABASE_URL aponta para o banco {name!r}. Os testes apagam o "
+            "esquema inteiro, então só rodam num banco cujo nome termina em _test."
+        )
+
+
 @pytest.fixture(scope="session")
 def database_url() -> str:
     """URL do banco de teste, com o esquema recriado pela migração."""
     explicit = "TEST_DATABASE_URL" in os.environ
     url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    check_test_database(url)
     if not _in_thread(lambda: asyncio.run(_can_connect(url))):
         message = f"Postgres de teste fora do ar em {url.split('@')[-1]}"
         if explicit:
@@ -167,7 +182,11 @@ def clock() -> FakeClock:
 def settings(tmp_path: Path, database_url: str) -> Settings:
     upload_dir = tmp_path / "data"
     upload_dir.mkdir()
-    return make_settings(database_url=database_url, upload_dir=upload_dir)
+    # Cookie sem Secure: o cliente de teste fala http, e um cookie Secure não
+    # voltaria nas requisições seguintes. O atributo tem teste próprio.
+    return make_settings(
+        database_url=database_url, upload_dir=upload_dir, cookie_secure=False
+    )
 
 
 @pytest.fixture
