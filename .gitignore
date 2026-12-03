@@ -17,3 +17,6 @@ __pycache__/
 
 *.log
 *.local
+
+# Uploads locais da API (UPLOAD_DIR=./data, a partir de backend/)
+backend/data/

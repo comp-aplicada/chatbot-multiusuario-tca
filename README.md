@@ -1,64 +1,41 @@
-# Chatbot Multiusuário (TCA, Equipe B)
+# Resumo de Documentos (TCA, Equipe B)
 
-Chatbot multiusuário com LLM da Equipe B para a 2ª avaliação (apresentação em 26/11/2026).
+Aplicação web em que usuários autenticados enviam PDFs de até 50 MB e pedem resumos individuais ou consolidados gerados por um LLM. É o projeto final da disciplina, com entrega em 09/12/2026: [enunciado](docs/tarefa-final.md), [spec](docs/prd-resumo-documentos.md) e [arquitetura](docs/arquitetura.md).
+
+O projeto nasceu do chatbot multiusuário da 2ª avaliação, que fica preservado na tag `v1-chatbot`.
 
 ## Estrutura
 
 | Pasta | Conteúdo | Dono |
 |---|---|---|
-| `backend/` | API FastAPI, sessões e cliente do LLM | Maria Eduarda e Eduardo |
-| `frontend/` | Interface de chat em React + Vite | Izaías |
-| `infra/` | Nginx, Dockerfile do front e deploy na EC2 | Pedro |
-| `scripts/` | Teste de concorrência e smoke test | Eduardo e Pedro |
-| `docs/` | Enunciado, PRD e planos | Todos |
+| `backend/` | API FastAPI: autenticação, perfil, documentos, resumos e dashboard, com Postgres | Maria Eduarda e Eduardo |
+| `backend/stub/` | API simulada em memória, para o front sem banco | Maria Eduarda |
+| `frontend/` | Interface em React + Vite | Izaías |
+| `infra/` | Terraform, Nginx, Docker e deploy na EC2 | Pedro |
+| `scripts/` | Benchmark dos resumos, calibração do LLM, PDFs de teste e corpus | Eduardo e Pedro |
+| `docs/` | Enunciado, spec, arquitetura e achados | Todos |
 
-## Projeto final: stub da API
+## API simulada (stub)
 
-O repositório está no meio da troca de projeto: o front em `frontend/` já é o
-**Resumo de Documentos**, e o backend em `backend/app/` ainda é o chatbot. O
-stub de `backend/stub/` é a ponte entre os dois (issue #57): ele responde o
-contrato da seção 7 da spec com estado em memória, para o front navegar por
-todas as telas antes de a API real existir.
-
-É temporário. As issues #59, #67 e #68 substituem estas rotas pelas de verdade,
-e aí a pasta `stub/` sai.
-
-```bash
-cd backend && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-```
+`backend/stub/` responde o contrato da seção 7 da spec com estado em memória, sem Postgres e sem LLM (issue #57). Ele serviu para o front navegar por todas as telas antes da API real e continua útil para trabalhar no front sem subir o banco. A API real está em `backend/app/` (seção "Backend: como rodar e testar").
 
 ```bash
 cd backend && .venv/bin/python -m uvicorn stub.main:app --port 8000 --no-access-log
 ```
 
-```bash
-cd frontend && npm install && npm run dev
-```
-
-O front abre em `http://localhost:5040` e o Vite repassa `/api` para a porta
-8000. O Swagger fica em `http://localhost:8000/api/docs`.
+Com o stub na porta 8000, `cd frontend && npm run dev` abre o front em `http://localhost:5040`.
 
 - Usuária de teste: `demo`, senha `demo12345`. O cadastro também funciona.
 - Já vem com 4 PDFs (um sem texto) e 4 resumos: prontos, com falha e consolidado.
 - Tudo fica na memória do processo: reiniciar o servidor volta aos dados de exemplo.
-- Um resumo passa por `pending`, `processing` e `done` em cerca de 6 segundos.
-  `STUB_PROCESSING_DELAY_S` e `STUB_COMPLETION_DELAY_S` mudam esses tempos.
+- Um resumo passa por `pending`, `processing` e `done` em cerca de 6 segundos. `STUB_PROCESSING_DELAY_S` e `STUB_COMPLETION_DELAY_S` mudam esses tempos.
 - PDF com `erro` no nome termina em `failed`; com `scan` no nome fica sem texto.
-- Como o stub não extrai o texto, cada página de um PDF enviado conta 1.800
-  caracteres. A `strategy` sai dos tokens estimados (`ceil(caracteres / 3)`),
-  como na API real: até 60 mil é `direct`, acima é `map_reduce`, e acima de
-  240 mil o resumo é recusado com `document_too_large_for_summary`.
-- POST, PUT, PATCH e DELETE exigem `Origin` conhecido (403 `forbidden_origin`).
-  Pelo navegador isso é automático; no `curl`, mande o cabeçalho:
-
-```bash
-curl -s -X POST http://localhost:8000/api/auth/login -H 'Origin: http://localhost:8000' -H 'Content-Type: application/json' -d '{"login":"demo","password":"demo12345"}' -c /tmp/tca-cookies.txt
-```
-
-Os testes do stub estão em `backend/tests/test_stub.py` e rodam com o resto:
-`cd backend && .venv/bin/python -m pytest`.
+- O stub não extrai texto: cada página enviada conta 1.800 caracteres, e a `strategy` sai dos tokens estimados, como na API real.
+- No `curl`, os métodos que mudam dados precisam do cabeçalho `Origin` (403 `forbidden_origin` sem ele).
 
 ## API
+
+> **Esta seção ainda descreve a API do chatbot** (tag `v1-chatbot`) e é reescrita na #71. O contrato da API atual está na [seção 7 da spec](docs/prd-resumo-documentos.md#7-contrato-da-api), e o Swagger da API rodando (`/api/docs`) mostra todas as rotas.
 
 | Ambiente | Base URL | Swagger |
 |---|---|---|
@@ -194,9 +171,14 @@ Uma pergunta que termina em erro não entra no histórico: o servidor grava a pe
 
 ## Backend: como rodar e testar
 
-A API do projeto final fica em `backend/` e precisa do **Python 3.12** e de um **Postgres 17**. O código do chatbot saiu da `main` e está preservado na tag `v1-chatbot`; as seções "API" e "Modelo LLM" deste README ainda descrevem o chatbot e são reescritas na #62. O contrato novo está na seção 7 da [spec](docs/prd-resumo-documentos.md).
+A API fica em `backend/app/`: FastAPI com Postgres, migrações no Alembic e extração de texto dos PDFs num subprocesso. A [arquitetura](docs/arquitetura.md) explica as peças e as decisões; o contrato das rotas está na [seção 7 da spec](docs/prd-resumo-documentos.md#7-contrato-da-api).
 
-Os comandos abaixo partem da raiz do repositório.
+**Pré-requisitos:**
+- [Python 3.12](https://www.python.org/downloads/), de preferência pelo [`uv`](https://docs.astral.sh/uv/getting-started/installation/), que baixa o Python certo sozinho;
+- [Docker](https://docs.docker.com/get-docker/), para o Postgres;
+- Node 22.22+, 24.15+ ou 26+, só para o front (veja o [README do front](frontend/README.md)).
+
+Os comandos partem da **raiz do repositório**, depois do `git clone`.
 
 ### 1. Ambiente virtual e dependências
 
@@ -208,14 +190,20 @@ uv venv --python 3.12 backend/.venv
 uv pip install --python backend/.venv/bin/python -r backend/requirements-dev.txt
 ```
 
-Sem o `uv`: `python3.12 -m venv backend/.venv` e `backend/.venv/bin/pip install -r backend/requirements-dev.txt`.
+Sem o `uv`: `python3.12 -m venv backend/.venv` e `backend/.venv/bin/pip install -r backend/requirements-dev.txt`. O `requirements-dev.txt` traz as dependências da API e as dos testes.
 
 ### 2. Postgres local
 
-Um container só, com o banco de desenvolvimento (`app`) e o de testes (`app_test`), publicado só em `127.0.0.1:5433` para não brigar com um Postgres que já esteja na 5432:
+Um container com o banco de desenvolvimento (`app`) e o de testes (`app_test`), publicado só em `127.0.0.1:5433`, para não brigar com um Postgres que já esteja na 5432:
 
 ```bash
 docker run -d --name tca-postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app -p 127.0.0.1:5433:5432 postgres:17-alpine
+```
+
+Espere o banco aceitar conexões antes de criar o de testes. Na primeira vez, a imagem sobe um servidor provisório e reinicia; o `-h 127.0.0.1` espera o servidor definitivo:
+
+```bash
+until docker exec tca-postgres pg_isready -q -h 127.0.0.1 -U app; do sleep 1; done
 ```
 
 ```bash
@@ -224,19 +212,27 @@ docker exec tca-postgres createdb -U app app_test
 
 Nos dias seguintes, basta `docker start tca-postgres`.
 
-### 3. Configuração
+### 3. Configuração (`.env`)
 
-O `.env` fica na **raiz do repositório** (é o mesmo arquivo que o Docker Compose usa) e nunca é versionado. O `.env.example` traz os valores de produção, com o valor local de cada um numa linha `Local:` logo abaixo. Para rodar na máquina, os padrões do código já apontam para o container acima e para o front na 5040, então o `.env` local só precisa de `LLM_API_KEY` e `COOKIE_SECURE=false` (sem HTTPS, nem todo navegador aceita o cookie com `Secure`).
+O `.env` fica na **raiz do repositório** e nunca é versionado. O `.env.example` traz os valores de **produção**; não copie ele para rodar local. Os padrões do código já apontam para o container acima e para o front na porta 5040, então o `.env` local precisa de pouco:
+
+```bash
+printf 'COOKIE_SECURE=false\nUPLOAD_DIR=./data\n' > .env
+```
+
+- `UPLOAD_DIR=./data`: pasta dos PDFs e das fotos, relativa a `backend/` e ignorada pelo git. Sem ela, a API tenta criar `/data`, que no Mac e no Linux sem permissão de root não sobe.
+- `COOKIE_SECURE=false`: sem HTTPS, nem todo navegador devolve um cookie `Secure`.
+- `LLM_API_KEY=...`: só para gerar resumos com o modelo de verdade. A chave da equipe circula no grupo, nunca no repositório.
 
 ### 4. Migrações
 
-O esquema do banco é criado pelo Alembic, a partir de `backend/`:
+O esquema do banco é criado pelo Alembic:
 
 ```bash
 cd backend && .venv/bin/alembic upgrade head
 ```
 
-Ao mudar `app/db/models.py`, gere uma migração nova, revise o arquivo gerado em `migrations/versions/` e rode o `upgrade` de novo. A migração inicial (`0001`) nunca é editada.
+Ao mudar `app/db/models.py`, gere uma migração nova, revise o arquivo em `migrations/versions/` e rode o `upgrade` de novo. Uma migração que já entrou na `main` nunca é editada.
 
 ```bash
 cd backend && .venv/bin/alembic revision --autogenerate -m "descricao curta"
@@ -248,10 +244,10 @@ cd backend && .venv/bin/alembic revision --autogenerate -m "descricao curta"
 cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
-- Swagger: <http://localhost:8000/api/docs>
 - `curl http://localhost:8000/api/health` responde `{"status":"ok","database":"ok","model":"..."}`, ou 503 com `"database":"error"` se o Postgres estiver fora do ar.
-- `POST`, `PUT`, `PATCH` e `DELETE` em `/api/*` exigem `Origin` igual ao `APP_ORIGIN` (403 `forbidden_origin`). No `curl`, mande `-H "Origin: http://localhost:5040"`.
-- Cadastro, login e logout em `/api/auth/*` (seção 7.2). Para testar pelo `curl`, guardando o cookie da sessão:
+- O Swagger fica em <http://localhost:8000/api/docs>.
+- Com a API na 8000, `cd frontend && npm install && npm run dev` abre o front em <http://localhost:5040>: o Vite repassa `/api` para a API.
+- Pelo `curl`, guardando o cookie da sessão (os métodos que mudam dados exigem o `Origin` do front):
 
 ```bash
 curl -s -c /tmp/tca.txt -H "Origin: http://localhost:5040" -F full_name="Maria Eduarda" -F username=maria -F email=maria@exemplo.com -F password=senha-forte-123 http://localhost:8000/api/auth/register
@@ -261,7 +257,9 @@ curl -s -c /tmp/tca.txt -H "Origin: http://localhost:5040" -F full_name="Maria E
 curl -s -b /tmp/tca.txt http://localhost:8000/api/users/me
 ```
 
-O cookie sai com `Secure` quando `COOKIE_SECURE=true` (o padrão). O `curl` e o Chrome tratam `http://localhost` como origem segura e devolvem o cookie mesmo assim; para não depender disso em outro navegador, use `COOKIE_SECURE=false` no `.env` local.
+```bash
+curl -s -b /tmp/tca.txt -H "Origin: http://localhost:5040" -F "file=@scripts/corpus/pequeno.pdf" http://localhost:8000/api/documents
+```
 
 ### 6. Rodar os testes
 
@@ -269,26 +267,28 @@ O cookie sai com `Secure` quando `COOKIE_SECURE=true` (o padrão). O `curl` e o 
 cd backend && .venv/bin/python -m pytest
 ```
 
-Os testes de rota e de banco usam um Postgres real, em `TEST_DATABASE_URL` (padrão: o `app_test` do container acima). No começo, o esquema é recriado pela migração do Alembic, o que também testa a migração; antes de cada teste, as tabelas são esvaziadas com `TRUNCATE ... CASCADE`. Sem a variável definida e sem o container no ar, esses testes são pulados com o motivo; com ela definida (como no CI), banco fora do ar é falha. Como os testes apagam o esquema inteiro, eles **só rodam num banco cujo nome termina em `_test`**: uma `TEST_DATABASE_URL` apontando para produção por engano falha antes de tocar em qualquer tabela. O LLM é sempre simulado: nenhum teste usa a rede ou a chave.
+Os testes de rota e de banco usam o Postgres de verdade, no banco `app_test` do container acima (ou em `TEST_DATABASE_URL`). O LLM é sempre simulado: nenhum teste usa a rede nem a chave.
+
+- No começo, o esquema é recriado pela migração do Alembic, o que também testa a migração. Antes de cada teste, as tabelas são esvaziadas com `TRUNCATE ... CASCADE`.
+- Os testes apagam o esquema inteiro, então **só rodam num banco cujo nome termina em `_test`**. Uma `TEST_DATABASE_URL` apontando para produção por engano falha antes de tocar em qualquer tabela.
+- Sem a variável e sem o container no ar, os testes de banco são pulados com o motivo. Com a variável definida, como no CI, banco fora do ar é falha.
 
 | Arquivo | O que cobre |
 |---|---|
-| `tests/test_db.py` | Migração igual aos modelos, índices, restrições e cascatas da seção 5, commit e rollback do `get_db` |
-| `tests/test_auth.py` | `current_user` (cookie ausente, desconhecido ou expirado), token guardado só como SHA-256, flags do cookie |
-| `tests/test_auth_routes.py` | Cadastro (regras de cada campo, 409, foto), login por username ou email, bloqueio na 6ª tentativa, logout, limpeza horária e logs sem dados sensíveis |
-| `tests/test_profile.py` | Edição de perfil (email pede a senha atual, 409), troca de senha que derruba as outras sessões e foto com `ETag`, 304, 413, 415 e EXIF removido |
-| `tests/test_avatar.py`, `test_passwords.py` | Foto regravada em WebP sem EXIF e recusa de bombas; Argon2id e o hash fixo do usuário inexistente |
-| `tests/test_origin.py` | Checagem de `Origin` e `Referer` contra CSRF |
-| `tests/test_health.py` | Health com o banco no ar e fora do ar |
-| `tests/test_errors.py`, `test_schemas.py`, `test_config.py` | Catálogo de erros (7.9 e 7.10), objetos do contrato (seção 7) e variáveis (6.1) |
-| `tests/test_llm_client.py`, `test_prompts.py`, `test_extract.py` | Cliente do LLM, prompts de resumo e extração de texto do PDF |
-| `tests/test_dashboard.py` | Contadores (concluídos com filhos, espaço só dos PDFs), os 5 itens mais recentes em ordem e nenhum dado de outro usuário |
+| `test_db.py` | Migração igual aos modelos, índices, restrições e cascatas da seção 5, commit e rollback do `get_db` |
+| `test_auth.py`, `test_auth_routes.py`, `test_passwords.py` | Sessão por cookie, cadastro, login, bloqueio na 6ª tentativa, logout, Argon2id e logs sem dados sensíveis |
+| `test_profile.py`, `test_avatar.py` | Edição de perfil, troca de senha e foto regravada em WebP sem EXIF |
+| `test_documents.py`, `test_extract.py` | Upload (limite, cota, formato, extração isolada), listagem, arquivo, exclusão e IDOR |
+| `test_pipeline.py`, `test_llm_client.py`, `test_prompts.py` | Estratégias do resumo, cliente do LLM e prompts |
+| `test_dashboard.py` | Contadores e itens recentes, sem dados de outro usuário |
+| `test_origin.py`, `test_health.py`, `test_errors.py`, `test_schemas.py`, `test_config.py` | CSRF, health, catálogo de erros, objetos do contrato e variáveis |
+| `test_stub.py`, `test_conftest.py` | API simulada e a proteção do banco de teste |
 
 **Fixtures para as próximas rotas** (`tests/conftest.py`):
 
 - `client`: cliente anônimo, já com o `Origin` aceito;
 - `make_user(username, **campos)`: grava um usuário direto no banco;
-- `logged_client(user)`: cliente com o cookie de uma sessão criada direto no banco, sem passar pelo login;
+- `logged_client(user)`: cliente com o cookie de uma sessão criada direto no banco;
 - `clock`: relógio da API, que o teste adianta com `clock.advance(hours=12)`;
 - `db`: sessão do SQLAlchemy para o teste conferir ou preparar dados.
 
@@ -300,6 +300,17 @@ async def test_perfil(make_user, logged_client):
 
     assert response.json()["user"]["username"] == "maria"
 ```
+
+### Problemas comuns
+
+| Sintoma | Causa e solução |
+|---|---|
+| `createdb: error: connection to server on socket ... failed` | O Postgres ainda estava subindo. Rode o `until ... pg_isready` do passo 2 e repita o `createdb`. |
+| `docker: ... port is already allocated` | Outro serviço usa a 5433. Troque o `-p` (por exemplo, `127.0.0.1:5434:5432`) e ponha `DATABASE_URL=postgresql+asyncpg://app:app@127.0.0.1:5434/app` no `.env` e `TEST_DATABASE_URL=...5434/app_test` no ambiente dos testes. |
+| `OSError: [Errno 30] Read-only file system: '/data'` ao subir a API | Falta `UPLOAD_DIR=./data` no `.env` (passo 3). |
+| `ConnectionRefusedError` no `alembic upgrade head`, ou health com 503 | O container está parado: `docker start tca-postgres`. |
+| 403 `forbidden_origin` num `POST` pelo `curl` | Faltou `-H "Origin: http://localhost:5040"`. |
+| Testes de banco aparecem como `skipped` | O container está parado, e a mensagem do pulo diz onde ele procurou o banco. |
 
 ## Front-end: como rodar
 
