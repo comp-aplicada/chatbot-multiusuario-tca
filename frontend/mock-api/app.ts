@@ -197,6 +197,7 @@ export function createMockApi(options: MockApiOptions = {}): MockApi {
       created_at: isoDate(summary.createdAt),
       finished_at: summary.finishedAt === null ? null : isoDate(summary.finishedAt),
       duration_ms: summary.finishedAt === null ? null : summary.finishedAt - summary.createdAt,
+      is_child: summary.isChild,
     }
     return withContent ? { ...base, content: summary.status === 'done' ? summary.content : null } : base
   }

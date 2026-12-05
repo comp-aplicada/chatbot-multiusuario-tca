@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import type { Summary } from '@/api/types.ts'
 import { SummaryStatusBadge } from '@/features/summaries/SummaryStatusBadge.tsx'
-import { REMOVED_DOCUMENT_LABEL, kindLabel } from '@/features/summaries/labels.ts'
+import { CHILD_SUMMARY_LABEL, REMOVED_DOCUMENT_LABEL, kindLabel } from '@/features/summaries/labels.ts'
 import { formatDateTime, formatSeconds } from '@/lib/format.ts'
 import { summaryPath } from '@/lib/paths.ts'
 
@@ -19,7 +19,10 @@ export function SummaryList({ summaries }: { summaries: Summary[] }) {
             className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">Resumo {kindLabel(summary).toLowerCase()}</span>
+              <span className="text-sm font-medium">
+                Resumo {kindLabel(summary).toLowerCase()}
+                {summary.is_child && <span className="font-normal text-muted-foreground"> · {CHILD_SUMMARY_LABEL}</span>}
+              </span>
               <span className="truncate text-sm text-muted-foreground">{sourceNames(summary)}</span>
             </div>
             <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">

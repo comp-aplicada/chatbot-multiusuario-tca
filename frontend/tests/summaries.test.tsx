@@ -24,6 +24,7 @@ function summaryFixture(overrides: Partial<Summary>): Summary {
     created_at: '2026-11-28T12:00:00Z',
     finished_at: null,
     duration_ms: null,
+    is_child: false,
     ...overrides,
   }
 }
@@ -92,6 +93,13 @@ describe('summaries', () => {
     await act(() => router.navigate('/summaries?document=00000000-0000-4000-8000-000000000000'))
 
     expect(await screen.findByText('Nenhum resumo ainda')).toBeInTheDocument()
+  })
+
+  it('marks the individual summaries generated for a consolidated one', async () => {
+    await renderApp('/summaries', { loggedIn: true })
+    await screen.findByText('4 resumos')
+
+    expect(screen.getAllByText(/Gerado para um resumo consolidado/)).toHaveLength(1)
   })
 
   it('renders the Markdown without HTML', () => {
