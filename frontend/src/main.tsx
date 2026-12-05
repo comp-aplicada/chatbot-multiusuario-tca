@@ -14,6 +14,11 @@ if (!rootElement) {
 }
 
 applyTheme()
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    window.location.reload()
+  }
+})
 const queryClient = createAppQueryClient()
 const router = createBrowserRouter(routes)
 registerSessionExpiry(router, queryClient)
