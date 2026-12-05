@@ -64,6 +64,20 @@ describe('documents page', () => {
     expect(screen.getByRole('button', { name: 'Gerar resumo consolidado' })).toBeEnabled()
   })
 
+  it('marks the header checkbox as partial when only some documents are selected', async () => {
+    const { user } = await renderApp('/documents', { loggedIn: true })
+    const header = await screen.findByRole('checkbox', { name: 'Selecionar os documentos desta página' })
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Selecionar relatorio-anual-2025.pdf' }))
+
+    expect(header).toHaveAttribute('aria-checked', 'mixed')
+    expect(header).toHaveAttribute('data-state', 'indeterminate')
+
+    await user.click(header)
+
+    expect(header).toHaveAttribute('aria-checked', 'true')
+  })
+
   it('disables the summary and explains why when a selected PDF has no text', async () => {
     const { user } = await renderApp('/documents', { loggedIn: true })
 
