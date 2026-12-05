@@ -22,3 +22,5 @@ export function isActiveSummary(summary: Pick<Summary, 'status'>): boolean {
 }
 
 export const REMOVED_DOCUMENT_LABEL = '(documento removido)'
+
+export const CHILD_SUMMARY_LABEL = 'Gerado para um resumo consolidado'

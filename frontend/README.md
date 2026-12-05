@@ -18,7 +18,7 @@ Há dois modos, e o código das telas é o mesmo nos dois.
 | Modo | Comando | Para que serve |
 |---|---|---|
 | API simulada | `npm run dev:mock` | Trabalhar no front sem o backend. A API de `mock-api/` roda dentro do próprio Vite e segue o contrato da seção 7 da spec |
-| API real | `npm run dev` | Integração: o Vite repassa `/api` para `http://localhost:8000`, então o backend precisa estar rodando nessa porta. Até a API real ficar pronta, use o stub de `backend/stub/` (veja o README da raiz) |
+| API real | `npm run dev` | Integração: o Vite repassa `/api` para `http://localhost:8000`, então a API de `backend/app/` precisa estar rodando nessa porta (veja o README da raiz). Todas as telas foram conferidas contra ela |
 
 Os dois abrem em `http://localhost:5040`.
 

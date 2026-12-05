@@ -41,6 +41,7 @@ export const summarySchema = z.object({
   created_at: z.string(),
   finished_at: z.string().nullable(),
   duration_ms: z.number().nullable(),
+  is_child: z.boolean(),
 })
 
 export const documentEnvelopeSchema = z.object({ document: documentSchema })

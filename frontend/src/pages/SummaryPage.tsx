@@ -15,7 +15,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Skeleton } from '@/components/ui/skeleton.tsx'
 import { Spinner } from '@/components/ui/spinner.tsx'
 import { SummaryStatusBadge } from '@/features/summaries/SummaryStatusBadge.tsx'
-import { REMOVED_DOCUMENT_LABEL, STRATEGY_LABELS, isActiveSummary, kindLabel } from '@/features/summaries/labels.ts'
+import { CHILD_SUMMARY_LABEL, REMOVED_DOCUMENT_LABEL, STRATEGY_LABELS, isActiveSummary, kindLabel } from '@/features/summaries/labels.ts'
 import { summaryRefetchInterval } from '@/features/summaries/polling.ts'
 import { useCreateSummary } from '@/features/summaries/useCreateSummary.ts'
 import { useNow } from '@/hooks/useNow.ts'
@@ -61,7 +61,7 @@ function NotFound() {
 
 function Metadata({ summary }: { summary: Summary }) {
   const rows: [string, string][] = [
-    ['Tipo', kindLabel(summary)],
+    ['Tipo', summary.is_child ? `${kindLabel(summary)}, ${CHILD_SUMMARY_LABEL.toLowerCase()}` : kindLabel(summary)],
     ['Pedido em', formatDateTime(summary.created_at)],
     ['Modelo', summary.model],
   ]
