@@ -269,7 +269,7 @@ class SummaryPipeline:
         """Consolidado a partir de `(nome do documento, resumo individual)`.
 
         Os resumos individuais (reaproveitados ou gerados como filhos) vêm do
-        runner (#69); aqui só acontece a chamada consolidada.
+        runner; aqui só acontece a chamada consolidada.
         """
         if len(items) < 2:
             raise ValueError("o consolidado precisa de pelo menos 2 documentos")
