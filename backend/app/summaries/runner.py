@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.models import DocumentText, LLMCall, Summary, SummarySource
 from app.errors import LLMTimeout, LLMUnavailable
 from app.llm.client import LLMResult
-from app.summaries.pipeline import PipelineResult, SummaryPipeline
+from app.summaries.pipeline import OnCall, PipelineResult, SummaryPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,33 @@ class _Usage:
     llm_calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+
+
+@dataclass
+class _Part:
+    name: str
+    pages: list[str] = field(default_factory=list)
+    text: str | None = None
+    child_id: UUID | None = None
+    usage: _Usage = field(default_factory=_Usage)
+
+
+@dataclass
+class _Job:
+    summary_id: UUID
+    user_id: UUID
+    kind: str
+    parts: list[_Part]
+
+    @property
+    def children(self) -> list[_Part]:
+        return [part for part in self.parts if part.child_id is not None]
+
+
+class _ChildFailed(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class SummaryRunner:
@@ -145,12 +172,15 @@ class SummaryRunner:
                 )
 
     async def _execute(self, summary_id: UUID) -> None:
-        loaded = await self._start(summary_id)
-        if loaded is None:
+        job = await self._start(summary_id)
+        if job is None:
             return
-        user_id, name, pages = loaded
-        usage = _Usage()
+        if job.kind == "multi":
+            await self._execute_multi(job)
+        else:
+            await self._execute_single(job)
 
+    def _recorder(self, user_id: UUID, usage: _Usage) -> OnCall:
         async def on_call(result: LLMResult) -> None:
             usage.llm_calls += 1
             usage.prompt_tokens += result.prompt_tokens
@@ -165,59 +195,226 @@ class SummaryRunner:
                     )
                 )
 
+        return on_call
+
+    async def _execute_single(self, job: _Job) -> None:
+        part = job.parts[0]
+        usage = part.usage
         deadline = asyncio.timeout(self.job_timeout_s)
         try:
             async with deadline:
                 result = await self.pipeline.summarize_single(
-                    name, pages, on_call=on_call
+                    part.name, part.pages, on_call=self._recorder(job.user_id, usage)
                 )
         except TimeoutError:
             # Só é llm_timeout se o prazo da tarefa estourou; outro timeout
             # (o connect do banco num on_call, por exemplo) é erro interno.
             code = "llm_timeout" if deadline.expired() else "internal_error"
-            await self._fail(summary_id, code, usage)
+            await self._fail(job.summary_id, code, usage)
         except (LLMTimeout, LLMUnavailable) as exc:
-            await self._fail(summary_id, exc.code, usage)
+            await self._fail(job.summary_id, exc.code, usage)
         except asyncio.CancelledError:
             # Shutdown: grava o próprio resumo, com as chamadas já feitas.
-            await self._fail(summary_id, "interrupted", usage)
+            await self._fail(job.summary_id, "interrupted", usage)
             raise
         except Exception as exc:  # noqa: BLE001 (a task não pode morrer calada)
             logger.error(
-                "summary_error sum=%s error=%s", short(summary_id), type(exc).__name__
+                "summary_error sum=%s error=%s",
+                short(job.summary_id),
+                type(exc).__name__,
             )
-            await self._fail(summary_id, "internal_error", usage)
+            await self._fail(job.summary_id, "internal_error", usage)
         else:
-            await self._finish(summary_id, result)
+            await self._finish(job.summary_id, result)
 
-    async def _start(self, summary_id: UUID) -> tuple[UUID, str, list[str]] | None:
-        """Marca `processing` e lê o texto, numa sessão curta."""
+    async def _execute_multi(self, job: _Job) -> None:
+        usage = _Usage()
+        deadline = asyncio.timeout(self.job_timeout_s)
+        try:
+            async with deadline:
+                await self._run_children(job)
+                result = await self.pipeline.summarize_consolidated(
+                    [(part.name, part.text or "") for part in job.parts],
+                    on_call=self._recorder(job.user_id, usage),
+                )
+        except _ChildFailed as exc:
+            await self._fail(job.summary_id, exc.code, usage)
+        except TimeoutError:
+            code = "llm_timeout" if deadline.expired() else "internal_error"
+            await self._fail_children(job, code)
+            await self._fail(job.summary_id, code, usage)
+        except (LLMTimeout, LLMUnavailable) as exc:
+            await self._fail(job.summary_id, exc.code, usage)
+        except asyncio.CancelledError:
+            await self._fail_children(job, "interrupted")
+            await self._fail(job.summary_id, "interrupted", usage)
+            raise
+        except Exception as exc:
+            logger.error(
+                "summary_error sum=%s error=%s",
+                short(job.summary_id),
+                type(exc).__name__,
+            )
+            await self._fail_children(job, "internal_error")
+            await self._fail(job.summary_id, "internal_error", usage)
+        else:
+            await self._finish(job.summary_id, result)
+
+    async def _run_children(self, job: _Job) -> None:
+        failures: list[str] = []
+        tasks = [
+            asyncio.ensure_future(self._run_child(job.user_id, part, failures))
+            for part in job.children
+        ]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        if failures:
+            raise _ChildFailed(failures[0])
+
+    async def _run_child(self, user_id: UUID, part: _Part, failures: list[str]) -> None:
+        assert part.child_id is not None
+        try:
+            result = await self.pipeline.summarize_single(
+                part.name, part.pages, on_call=self._recorder(user_id, part.usage)
+            )
+        except (LLMTimeout, LLMUnavailable) as exc:
+            code = exc.code
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "summary_error sum=%s error=%s",
+                short(part.child_id),
+                type(exc).__name__,
+            )
+            code = "internal_error"
+        else:
+            await self._finish(part.child_id, result)
+            part.text = result.text.replace("\x00", "")
+            return
+        failures.append(code)
+        await self._fail(part.child_id, code, part.usage)
+
+    async def _fail_children(self, job: _Job, code: str) -> None:
+        for part in job.children:
+            assert part.child_id is not None
+            await self._fail(part.child_id, code, part.usage)
+
+    async def _start(self, summary_id: UUID) -> _Job | None:
         async with self.sessions() as session, session.begin():
             summary = await session.scalar(
                 select(Summary).where(Summary.id == summary_id).with_for_update()
             )
             if summary is None or summary.status != "pending":
                 return None
-            source = await session.scalar(
-                select(SummarySource)
-                .where(SummarySource.summary_id == summary_id)
-                .order_by(SummarySource.position)
-                .limit(1)
-            )
-            text = (
-                await session.get(DocumentText, source.document_id)
-                if source is not None and source.document_id is not None
-                else None
-            )
-            if text is None:
-                # Não deveria acontecer: a exclusão espera o FOR SHARE da criação
-                # e depois recusa com document_in_use.
+            sources = (
+                await session.scalars(
+                    select(SummarySource)
+                    .where(SummarySource.summary_id == summary_id)
+                    .order_by(SummarySource.position)
+                )
+            ).all()
+            if summary.kind == "single":
+                sources = sources[:1]
+            now = self.clock()
+            parts: list[_Part] = []
+            pending: list[tuple[_Part, SummarySource]] = []
+            for source in sources:
+                if summary.kind == "multi" and source.document_id is not None:
+                    reused = await self._reusable(session, summary, source.document_id)
+                    if reused is not None:
+                        parts.append(_Part(source.document_name, text=reused))
+                        continue
+                text = (
+                    await session.get(DocumentText, source.document_id)
+                    if source.document_id is not None
+                    else None
+                )
+                if text is None:
+                    # Não deveria acontecer: a exclusão espera o FOR SHARE da
+                    # criação e depois recusa com document_in_use.
+                    logger.error("summary_source_missing sum=%s", short(summary_id))
+                    self._mark_failed(summary, "internal_error", _Usage())
+                    return None
+                parts.append(_Part(source.document_name, pages=list(text.pages)))
+                pending.append((parts[-1], source))
+            if not parts:
                 logger.error("summary_source_missing sum=%s", short(summary_id))
                 self._mark_failed(summary, "internal_error", _Usage())
                 return None
+            if summary.kind == "multi":
+                for part, source in pending:
+                    part.child_id = await self._create_child(
+                        session, summary, source, now
+                    )
             summary.status = "processing"
-            summary.started_at = self.clock()
-            return summary.user_id, source.document_name, list(text.pages)
+            summary.started_at = now
+            if summary.kind == "multi":
+                logger.info(
+                    "summary_multi_started sum=%s reused=%d children=%d",
+                    short(summary_id),
+                    sum(1 for part in parts if part.child_id is None),
+                    sum(1 for part in parts if part.child_id is not None),
+                )
+            return _Job(summary_id, summary.user_id, summary.kind, parts)
+
+    @staticmethod
+    async def _reusable(
+        session: AsyncSession, summary: Summary, document_id: UUID
+    ) -> str | None:
+        return await session.scalar(
+            select(Summary.content)
+            .join(SummarySource, SummarySource.summary_id == Summary.id)
+            .where(
+                Summary.user_id == summary.user_id,
+                Summary.kind == "single",
+                Summary.status == "done",
+                Summary.model == summary.model,
+                Summary.prompt_version == summary.prompt_version,
+                SummarySource.document_id == document_id,
+            )
+            .order_by(Summary.created_at.desc(), Summary.id.desc())
+            .limit(1)
+        )
+
+    @staticmethod
+    async def _create_child(
+        session: AsyncSession,
+        summary: Summary,
+        source: SummarySource,
+        now: datetime,
+    ) -> UUID:
+        child = Summary(
+            user_id=summary.user_id,
+            kind="single",
+            status="processing",
+            model=summary.model,
+            prompt_version=summary.prompt_version,
+            created_at=now,
+            started_at=now,
+            is_child=True,
+        )
+        session.add(child)
+        await session.flush()
+        session.add(
+            SummarySource(
+                summary_id=child.id,
+                position=0,
+                document_id=source.document_id,
+                document_name=source.document_name,
+            )
+        )
+        logger.info(
+            "summary_child_created sum=%s parent=%s",
+            short(child.id),
+            short(summary.id),
+        )
+        return child.id
 
     async def _finish(self, summary_id: UUID, result: PipelineResult) -> None:
         async with self.sessions() as session, session.begin():

@@ -134,9 +134,6 @@ async def create_summary(
     settings: Settings = request.app.state.settings
     runner: SummaryRunner = request.app.state.summary_runner
     ids = parse_document_ids(body.document_ids, settings.summary_multi_max_docs)
-    if len(ids) > 1:
-        # O consolidado entra na #69; até lá o pedido é recusado sem gravar nada.
-        raise invalid_request("o resumo consolidado ainda não está disponível.")
 
     # Trava a linha do usuário: dois POSTs dele ao mesmo tempo passam um de
     # cada vez pelas contagens de ativos e do limite diário (sem isso, 10
@@ -202,7 +199,7 @@ async def create_summary(
 
     summary = Summary(
         user_id=user.id,
-        kind="single",
+        kind="single" if len(documents) == 1 else "multi",
         status="pending",
         model=settings.llm_model,
         prompt_version=PROMPT_VERSION,

@@ -2,7 +2,7 @@
 
 Documentação técnica do Resumo de Documentos, o projeto final da Equipe B. Este documento resume como o sistema está montado e por quê, e mostra onde cada proteção está no código. Os detalhes completos ficam na [spec](prd-resumo-documentos.md) (seções 3, 4, 5 e 8), e as medições e os problemas encontrados no caminho ficam em [achados](achados.md).
 
-Situação em 02/12/2026: autenticação, perfil, documentos e dashboard estão na `main`. O resumo individual está no PR #115 (issue #68), e o consolidado é a #69. A infraestrutura (VPC, EC2, Compose e Nginx) é das issues #72 a #75.
+Situação em 04/12/2026: autenticação, perfil, documentos, dashboard e os resumos individual (#68) e consolidado (#69) estão na `main`. A infraestrutura (VPC, EC2, Compose e Nginx) é das issues #72 a #75.
 
 ## 1. Visão geral
 

@@ -276,15 +276,6 @@ async def test_corpo_invalido_responde_422(api, body):
     assert response.json()["error"]["code"] == "invalid_request"
 
 
-async def test_consolidado_ainda_e_recusado(api, make_document):
-    first, second = await make_document(), await make_document(name="b.pdf")
-
-    response = await create(api, first.id, second.id)
-
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "invalid_request"
-
-
 async def test_documento_inexistente_ou_de_outro_usuario_responde_404(
     api, db, make_user, make_document
 ):
@@ -527,6 +518,292 @@ async def test_sem_login_responde_401(client):
     ).status_code == 401
 
 
+# --- consolidado ------------------------------------------------------------
+
+
+def named(call, name: str) -> bool:
+    return f'nome="{name}"' in call.user
+
+
+async def children_of(db, user) -> list[Summary]:
+    return (
+        await db.scalars(
+            select(Summary)
+            .where(Summary.user_id == user.id, Summary.is_child.is_(True))
+            .order_by(Summary.created_at)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+
+
+async def test_multi_generates_children_and_consolidates(
+    api, db, user, fake, runner, make_document
+):
+    documents = [await make_document(name=f"{n}.pdf") for n in "abc"]
+
+    response = await create(api, *(d.id for d in documents))
+
+    assert response.status_code == 202
+    created = response.json()["summary"]
+    assert created["kind"] == "multi"
+    assert created["status"] == "pending"
+    assert [d["name"] for d in created["documents"]] == ["a.pdf", "b.pdf", "c.pdf"]
+
+    await runner.wait_idle()
+    done = await fetch(api, created["id"])
+    assert done["status"] == "done"
+    assert done["strategy"] == "consolidated"
+    assert done["is_child"] is False
+    assert done["llm_calls"] == 1
+    consolidated = fake.calls_of("consolidated")
+    assert len(consolidated) == 1
+    assert done["prompt_tokens"] > 0 and done["completion_tokens"] > 0
+    for name in ("a.pdf", "b.pdf", "c.pdf"):
+        assert named(consolidated[0], name)
+    assert len(fake.calls_of("direct")) == 3
+
+    children = await children_of(db, user)
+    assert len(children) == 3
+    assert all(c.kind == "single" and c.status == "done" for c in children)
+    assert all(c.llm_calls == 1 and c.content for c in children)
+    assert await count(db, LLMCall, LLMCall.user_id == user.id) == 4
+    assert await count(db, SummaryRequest, SummaryRequest.user_id == user.id) == 1
+
+    listed = (await api.get("/api/summaries")).json()
+    assert listed["total"] == 4
+    assert sorted(item["is_child"] for item in listed["items"]) == [
+        False,
+        True,
+        True,
+        True,
+    ]
+
+
+async def test_multi_reuses_latest_done_single_with_same_model_and_version(
+    api, db, user, fake, runner, make_document
+):
+    first, second = await make_document(name="a.pdf"), await make_document(name="b.pdf")
+    await create(api, first.id)
+    await runner.wait_idle()
+    fake.text = lambda call: f"## Visão geral\nnovo {call.kind}\n"
+    fake.calls.clear()
+
+    created = (await create(api, first.id, second.id)).json()["summary"]
+    await runner.wait_idle()
+
+    done = await fetch(api, created["id"])
+    assert done["status"] == "done"
+    directs = fake.calls_of("direct")
+    assert len(directs) == 1 and named(directs[0], "b.pdf")
+    assert "Resumo falso (direct)" in fake.calls_of("consolidated")[0].user
+    children = await children_of(db, user)
+    assert len(children) == 1
+    source = await db.get(SummarySource, (children[0].id, 0))
+    assert source.document_id == second.id
+
+
+async def test_multi_does_not_reuse_other_prompt_version_or_model(
+    api, db, user, fake, runner, make_document
+):
+    first, second = await make_document(name="a.pdf"), await make_document(name="b.pdf")
+    for version, model in (("v0", "Qwen/Qwen3.8-27B"), ("v1", "outro/modelo")):
+        old = Summary(
+            user_id=user.id,
+            kind="single",
+            status="done",
+            content="## Visão geral\nantigo",
+            model=model,
+            prompt_version=version,
+        )
+        db.add(old)
+        await db.flush()
+        db.add(
+            SummarySource(
+                summary_id=old.id,
+                position=0,
+                document_id=first.id,
+                document_name="a.pdf",
+            )
+        )
+    await db.commit()
+
+    created = (await create(api, first.id, second.id)).json()["summary"]
+    await runner.wait_idle()
+
+    assert (await fetch(api, created["id"]))["status"] == "done"
+    assert len(fake.calls_of("direct")) == 2
+    assert "antigo" not in fake.calls_of("consolidated")[0].user
+    assert len(await children_of(db, user)) == 2
+
+
+async def test_multi_children_do_not_count_in_active_or_daily_limits(
+    api, db, user, settings, fake, runner, make_document
+):
+    fake.delay = 0.5
+    busy = await make_document(name="ocupado.pdf")
+    assert (await create(api, busy.id)).status_code == 202
+    documents = [await make_document(name=f"{i}.pdf") for i in range(10)]
+
+    response = await create(api, *(d.id for d in documents))
+    await asyncio.sleep(0.1)
+    extra = await create(api, busy.id)
+
+    assert response.status_code == 202
+    assert extra.status_code == 202
+    children = await children_of(db, user)
+    assert len(children) == 10
+    assert all(c.status == "processing" for c in children)
+    assert await count(db, SummaryRequest, SummaryRequest.user_id == user.id) == 3
+    await runner.wait_idle()
+    assert (await fetch(api, response.json()["summary"]["id"]))["status"] == "done"
+
+
+async def test_multi_fails_with_first_child_error_and_keeps_other_children(
+    api, db, user, fake, runner, make_document
+):
+    fake.error = lambda call: (
+        LLMUnavailable() if call.kind == "direct" and named(call, "b.pdf") else None
+    )
+    documents = [await make_document(name=f"{n}.pdf") for n in "abc"]
+
+    created = (await create(api, *(d.id for d in documents))).json()["summary"]
+    await runner.wait_idle()
+
+    failed = await fetch(api, created["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "llm_unavailable"
+    assert failed["content"] is None
+    assert failed["llm_calls"] == 0
+    assert fake.calls_of("consolidated") == []
+    children = {
+        (await db.get(SummarySource, (c.id, 0))).document_name: c
+        for c in await children_of(db, user)
+    }
+    assert children["a.pdf"].status == "done"
+    assert children["c.pdf"].status == "done"
+    assert children["b.pdf"].status == "failed"
+    assert children["b.pdf"].error_code == "llm_unavailable"
+
+
+async def test_multi_timeout_cancels_children_without_leaving_processing(
+    api, db, user, fake, runner, make_document
+):
+    fake.delay = lambda call: 5 if named(call, "b.pdf") else 0
+    runner.job_timeout_s = 0.5
+    documents = [await make_document(name=f"{n}.pdf") for n in "ab"]
+
+    created = (await create(api, *(d.id for d in documents))).json()["summary"]
+    await asyncio.wait_for(runner.wait_idle(), timeout=3)
+
+    failed = await fetch(api, created["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "llm_timeout"
+    statuses = {c.status: c for c in await children_of(db, user)}
+    assert set(statuses) == {"done", "failed"}
+    assert statuses["failed"].error_code == "llm_timeout"
+    assert fake.in_flight == 0
+
+
+async def test_multi_consolidated_call_failure_keeps_children(
+    api, db, user, fake, runner, make_document
+):
+    fake.error = lambda call: LLMTimeout() if call.kind == "consolidated" else None
+    documents = [await make_document(name=f"{n}.pdf") for n in "ab"]
+
+    created = (await create(api, *(d.id for d in documents))).json()["summary"]
+    await runner.wait_idle()
+
+    failed = await fetch(api, created["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "llm_timeout"
+    assert failed["llm_calls"] == 0
+    assert all(c.status == "done" for c in await children_of(db, user))
+
+
+async def test_multi_with_repeated_names_numbers_them(api, fake, runner, make_document):
+    documents = [await make_document(name="igual.pdf") for _ in range(3)]
+
+    created = (await create(api, *(d.id for d in documents))).json()["summary"]
+    await runner.wait_idle()
+
+    assert (await fetch(api, created["id"]))["status"] == "done"
+    user_prompt = fake.calls_of("consolidated")[0].user
+    for name in ("igual.pdf", "igual.pdf (2)", "igual.pdf (3)"):
+        assert f'nome="{name}"' in user_prompt
+
+
+async def test_multi_validates_every_document(api, make_document):
+    good = await make_document(name="a.pdf")
+    empty = await make_document(name="vazio.pdf", has_text=False)
+
+    response = await create(api, good.id, empty.id)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "document_without_text"
+    assert "vazio.pdf" in response.json()["error"]["message"]
+
+
+async def test_multi_with_missing_source_fails_without_creating_children(
+    db, user, fake, runner, make_document
+):
+    present = await make_document(name="a.pdf")
+    multi = Summary(
+        user_id=user.id,
+        kind="multi",
+        status="pending",
+        model="Qwen/Qwen3.8-27B",
+        prompt_version="v1",
+    )
+    db.add(multi)
+    await db.flush()
+    db.add_all(
+        [
+            SummarySource(
+                summary_id=multi.id,
+                position=0,
+                document_id=present.id,
+                document_name="a.pdf",
+            ),
+            SummarySource(
+                summary_id=multi.id,
+                position=1,
+                document_id=None,
+                document_name="apagado.pdf",
+            ),
+        ]
+    )
+    await db.commit()
+    multi_id = multi.id
+
+    runner.schedule(multi_id)
+    await runner.wait_idle()
+
+    stored = await db.scalar(
+        select(Summary)
+        .where(Summary.id == multi_id)
+        .execution_options(populate_existing=True)
+    )
+    assert stored.status == "failed"
+    assert stored.error_code == "internal_error"
+    assert await children_of(db, user) == []
+    assert fake.calls == []
+
+
+async def test_document_used_by_active_child_cannot_be_deleted(
+    api, fake, runner, make_document
+):
+    fake.delay = 1
+    documents = [await make_document(name=f"{n}.pdf") for n in "ab"]
+    await create(api, *(d.id for d in documents))
+    await asyncio.sleep(0.2)
+
+    response = await api.delete(f"/api/documents/{documents[0].id}")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "document_in_use"
+    await runner.wait_idle()
+
+
 # --- startup e shutdown ---------------------------------------------------
 
 
@@ -591,6 +868,40 @@ async def test_shutdown_cancela_a_tarefa_e_grava_interrupted_com_contadores(
     assert summary.error_code == "interrupted"
     assert summary.llm_calls == maps
     assert summary.content is None
+
+
+async def test_shutdown_during_multi_marks_children_and_multi_interrupted(
+    db, engine, settings, clock, user, logged_client, make_document
+):
+    documents = [await make_document(name=f"{n}.pdf") for n in "ab"]
+    llm = FakeLLM(delay=lambda call: 30 if named(call, "b.pdf") else 0)
+    app = create_app(settings, engine=engine, clock=clock)
+    async with asyncio.timeout(10):
+        async with app.router.lifespan_context(app):
+            runner = app.state.summary_runner
+            runner.pipeline = SummaryPipeline(llm, PipelineConfig())
+            async with http_client(app) as anonymous:
+                anonymous.cookies = (await logged_client(user)).cookies
+                created = (await create(anonymous, *(d.id for d in documents))).json()[
+                    "summary"
+                ]
+                for _ in range(100):
+                    if llm.in_flight == 1 and len(llm.calls) == 2:
+                        break
+                    await asyncio.sleep(0.05)
+                assert llm.in_flight == 1
+
+    assert llm.in_flight == 0
+    assert runner.running == 0
+    multi = await db.scalar(
+        select(Summary)
+        .where(Summary.id == UUID(created["id"]))
+        .execution_options(populate_existing=True)
+    )
+    assert multi.status == "failed"
+    assert multi.error_code == "interrupted"
+    statuses = sorted((c.status, c.error_code) for c in await children_of(db, user))
+    assert statuses == [("done", None), ("failed", "interrupted")]
 
 
 async def test_api_starts_without_llm_key_and_summary_fails_as_unavailable(
